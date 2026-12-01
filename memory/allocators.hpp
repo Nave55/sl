@@ -51,9 +51,9 @@ enum class AllocType {
 //                  Allocator Interface
 // *******************************************************
 
-class Memory_Allocator {
+class MemoryAllocator {
 public:
-  virtual ~Memory_Allocator() = default;
+  virtual ~MemoryAllocator() = default;
 
   virtual void* allocate(size_t bytes, size_t alignment) noexcept = 0;
 
@@ -71,13 +71,13 @@ public:
 //                      Heap Allocator
 // *******************************************************
 
-struct Heap_Allocator final : public Memory_Allocator {
-  Heap_Allocator() = default;
-  ~Heap_Allocator() = default;
-  Heap_Allocator(const Heap_Allocator&) = delete;
-  Heap_Allocator(Heap_Allocator&&) = delete;
-  Heap_Allocator& operator=(const Heap_Allocator&) = delete;
-  Heap_Allocator& operator=(Heap_Allocator&&) = delete;
+struct HeapAllocator final : public MemoryAllocator {
+  HeapAllocator() = default;
+  ~HeapAllocator() = default;
+  HeapAllocator(const HeapAllocator&) = delete;
+  HeapAllocator(HeapAllocator&&) = delete;
+  HeapAllocator& operator=(const HeapAllocator&) = delete;
+  HeapAllocator& operator=(HeapAllocator&&) = delete;
 
   void* allocate(size_t bytes, size_t = 0) noexcept override {
     return std::malloc(bytes);
@@ -128,19 +128,19 @@ struct Heap_Allocator final : public Memory_Allocator {
 // *******************************************************
 
 // uses a header to track allocations, so adds 8 bytes per allocation
-struct Tracking_Allocator final : public Memory_Allocator {
+struct TrackingAllocator final : public MemoryAllocator {
   size_t user_bytes = 0;  // user bytes allocated
   size_t user_freed = 0;  // user bytes freed
   size_t heap_bytes = 0;  // total bytes allocated
   size_t heap_freed = 0;  // total bytes freed
 
-  Tracking_Allocator() = default;
-  ~Tracking_Allocator() = default;
+  TrackingAllocator() = default;
+  ~TrackingAllocator() = default;
 
-  Tracking_Allocator(const Tracking_Allocator&) = delete;
-  Tracking_Allocator(Tracking_Allocator&&) = delete;
-  Tracking_Allocator& operator=(const Tracking_Allocator&) = delete;
-  Tracking_Allocator& operator=(Tracking_Allocator&&) = delete;
+  TrackingAllocator(const TrackingAllocator&) = delete;
+  TrackingAllocator(TrackingAllocator&&) = delete;
+  TrackingAllocator& operator=(const TrackingAllocator&) = delete;
+  TrackingAllocator& operator=(TrackingAllocator&&) = delete;
 
   void* allocate(size_t bytes, size_t = 0) noexcept override {
     const size_t total_bytes = bytes + sizeof(size_t);
@@ -247,8 +247,8 @@ struct Tracking_Allocator final : public Memory_Allocator {
 //                   Arena Allocator
 // *******************************************************
 
-class Arena_Allocator final : public Memory_Allocator {
-  friend class Temp_Arena;
+class ArenaAllocator final : public MemoryAllocator {
+  friend class TempArena;
 
 private:
   unsigned char* m_buf = nullptr;
@@ -257,20 +257,20 @@ private:
   size_t m_curr_off = 0;
 
 public:
-  Arena_Allocator(size_t buf_size = MB)
+  ArenaAllocator(size_t buf_size = MB)
       : m_buf_len(buf_size) {
     m_buf = static_cast<unsigned char*>(
         ::operator new[](m_buf_len, std::align_val_t{DEFAULT_ALIGNMENT}));
   }
 
-  ~Arena_Allocator() {
+  ~ArenaAllocator() {
     ::operator delete[](m_buf, std::align_val_t{DEFAULT_ALIGNMENT});
   }
 
-  Arena_Allocator(const Arena_Allocator&) = delete;
-  Arena_Allocator(Arena_Allocator&&) = delete;
-  Arena_Allocator& operator=(const Arena_Allocator&) = delete;
-  Arena_Allocator& operator=(Arena_Allocator&&) = delete;
+  ArenaAllocator(const ArenaAllocator&) = delete;
+  ArenaAllocator(ArenaAllocator&&) = delete;
+  ArenaAllocator& operator=(const ArenaAllocator&) = delete;
+  ArenaAllocator& operator=(ArenaAllocator&&) = delete;
 
   void* allocate(size_t size, size_t alignment) noexcept override {
     if (size == 0) panic("Size must be greater than zero");
@@ -373,24 +373,24 @@ public:
 };
 
 // TempArena (checkpoint / rollback)
-class Temp_Arena {
+class TempArena {
 private:
-  Arena_Allocator& arena;
+  ArenaAllocator& arena;
   size_t m_prev_off, m_curr_off;
 
 public:
-  Temp_Arena(Arena_Allocator& a)
+  TempArena(ArenaAllocator& a)
       : arena(a),
         m_prev_off(a.m_prev_off),
         m_curr_off(a.m_curr_off) {}
 
-  ~Temp_Arena() {
+  ~TempArena() {
     arena.m_prev_off = m_prev_off;
     arena.m_curr_off = m_curr_off;
   }
 
-  Temp_Arena(const Temp_Arena&) = delete;
-  Temp_Arena& operator=(const Temp_Arena&) = delete;
+  TempArena(const TempArena&) = delete;
+  TempArena& operator=(const TempArena&) = delete;
 };
 
 // *******************************************************
@@ -404,8 +404,8 @@ struct StackHeader {
   size_t alloc_size;   // size of allocation
 };
 
-class Stack_Allocator final : public Memory_Allocator {
-  friend class Temp_Stack;
+class StackAllocator final : public MemoryAllocator {
+  friend class TempStack;
 
 private:
   unsigned char* m_buf = nullptr;
@@ -413,20 +413,20 @@ private:
   size_t m_curr_off = 0;
 
 public:
-  explicit Stack_Allocator(size_t buf_size = MB) noexcept
+  explicit StackAllocator(size_t buf_size = MB) noexcept
       : m_buf_len{buf_size} {
     m_buf = static_cast<unsigned char*>(
         ::operator new[](m_buf_len, std::align_val_t{DEFAULT_ALIGNMENT}));
   }
 
-  ~Stack_Allocator() {
+  ~StackAllocator() {
     ::operator delete[](m_buf, std::align_val_t{DEFAULT_ALIGNMENT});
   }
 
-  Stack_Allocator(const Stack_Allocator&) = delete;
-  Stack_Allocator(Stack_Allocator&&) = delete;
-  Stack_Allocator& operator=(const Stack_Allocator&) = delete;
-  Stack_Allocator& operator=(Stack_Allocator&&) = delete;
+  StackAllocator(const StackAllocator&) = delete;
+  StackAllocator(StackAllocator&&) = delete;
+  StackAllocator& operator=(const StackAllocator&) = delete;
+  StackAllocator& operator=(StackAllocator&&) = delete;
 
   void* allocate(size_t size, size_t alignment = DEFAULT_ALIGNMENT) noexcept override {
     if (!isPowerOfTwo(alignment)) panic("Must be a power of two");
@@ -625,22 +625,22 @@ private:
   }
 };
 
-class Temp_Stack {
+class TempStack {
 private:
-  Stack_Allocator& m_stack;
+  StackAllocator& m_stack;
   size_t m_curr_offset;
 
 public:
-  Temp_Stack(Stack_Allocator& stack)
+  TempStack(StackAllocator& stack)
       : m_stack{stack},
         m_curr_offset{stack.m_curr_off} {}
 
-  ~Temp_Stack() {
+  ~TempStack() {
     m_stack.m_curr_off = m_curr_offset;
   }
 
-  Temp_Stack(const Temp_Stack&) = delete;
-  Temp_Stack& operator=(const Temp_Stack&) = delete;
+  TempStack(const TempStack&) = delete;
+  TempStack& operator=(const TempStack&) = delete;
 };
 
 // ********************************************
@@ -651,8 +651,8 @@ struct PoolFreeNode {
   PoolFreeNode* next;
 };
 
-class Pool_Allocator final : public Memory_Allocator {
-  friend class Temp_Pool;
+class PoolAllocator final : public MemoryAllocator {
+  friend class TempPool;
 
 private:
   unsigned char* m_buf = nullptr;
@@ -661,8 +661,8 @@ private:
   PoolFreeNode* m_head = nullptr;
 
 public:
-  explicit Pool_Allocator(size_t buf_size = MB, size_t chunk_size = 64,
-                          size_t chunk_alignment = alignof(std::max_align_t)) {
+  explicit PoolAllocator(size_t buf_size = MB, size_t chunk_size = 64,
+                         size_t chunk_alignment = alignof(std::max_align_t)) {
     if (buf_size <= 0) panic("Buf size <= 0");
     if (chunk_size <= 0) panic("Chunk size <= 0");
     if (!isPowerOfTwo(chunk_alignment)) panic("chunk_alignment must be power of two");
@@ -677,14 +677,14 @@ public:
     freeAll();
   }
 
-  ~Pool_Allocator() {
+  ~PoolAllocator() {
     ::operator delete[](m_buf, std::align_val_t{alignof(std::max_align_t)});
   }
 
-  Pool_Allocator(const Pool_Allocator&) = delete;
-  Pool_Allocator(Pool_Allocator&&) = delete;
-  Pool_Allocator& operator=(const Pool_Allocator&) = delete;
-  Pool_Allocator& operator=(Pool_Allocator&&) = delete;
+  PoolAllocator(const PoolAllocator&) = delete;
+  PoolAllocator(PoolAllocator&&) = delete;
+  PoolAllocator& operator=(const PoolAllocator&) = delete;
+  PoolAllocator& operator=(PoolAllocator&&) = delete;
 
   void* allocate(size_t = 0, size_t = 0) noexcept override {
     if (!m_head) return nullptr;
@@ -765,22 +765,22 @@ public:
   }
 };
 
-class Temp_Pool {
+class TempPool {
 private:
-  Pool_Allocator& m_pool;
+  PoolAllocator& m_pool;
   PoolFreeNode* m_marker = nullptr;
 
 public:
-  explicit Temp_Pool(Pool_Allocator& p)
+  explicit TempPool(PoolAllocator& p)
       : m_pool(p) {
     m_marker = m_pool.m_head;
   }
 
-  ~Temp_Pool() {
+  ~TempPool() {
     m_pool.m_head = m_marker;
   }
 };
 
 #undef MIN
 
-extern Heap_Allocator heap_alloc;
+extern HeapAllocator heap_alloc;

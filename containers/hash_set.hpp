@@ -3,7 +3,7 @@
 #include "vector.hpp"
 
 template <typename K, typename Hash = std::hash<K>, typename KeyEq = std::equal_to<K>>
-class Hash_Set {
+class HashSet {
 public:
   struct Iterator;
   struct ConstIterator;
@@ -18,12 +18,12 @@ private:
   Hash m_hash = Hash{};
   KeyEq m_eq = KeyEq{};
   m_Node* m_free = nullptr;
-  Memory_Allocator* m_alloc;
+  MemoryAllocator* m_alloc;
   m_Node** m_buckets;
   Vector<void*> m_slabs;
 
 public:
-  explicit Hash_Set(Memory_Allocator& alloc) noexcept
+  explicit HashSet(MemoryAllocator& alloc) noexcept
       : m_alloc(&alloc),
         m_buckets(static_cast<m_Node**>(
             alloc.allocate(sizeof(m_Node*) * this->bucket_amt, alignof(m_Node*)))),
@@ -37,8 +37,8 @@ public:
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  explicit Hash_Set(size_t slab_size = 32, size_t slabs = 4, size_t bucket_amt = 64,
-                    Memory_Allocator& alloc = heap_alloc) noexcept
+  explicit HashSet(size_t slab_size = 32, size_t slabs = 4, size_t bucket_amt = 64,
+                   MemoryAllocator& alloc = heap_alloc) noexcept
       : slab_size(slab_size),
         bucket_amt(m_nextPow2(bucket_amt)),
         m_alloc(&alloc),
@@ -54,19 +54,19 @@ public:
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  explicit Hash_Set(std::initializer_list<K> init, size_t bucket_amt = 64,
-                    Memory_Allocator& alloc = heap_alloc) noexcept
-      : Hash_Set(init.size(), 1, bucket_amt, alloc) {
+  explicit HashSet(std::initializer_list<K> init, size_t bucket_amt = 64,
+                   MemoryAllocator& alloc = heap_alloc) noexcept
+      : HashSet(init.size(), 1, bucket_amt, alloc) {
     for (const K& key : init) insert(key);
   }
 
-  explicit Hash_Set(std::initializer_list<K> init, size_t slab_size, size_t slabs = 4,
-                    size_t bucket_amt = 64, Memory_Allocator& alloc = heap_alloc) noexcept
-      : Hash_Set(slab_size, slabs, bucket_amt, alloc) {
+  explicit HashSet(std::initializer_list<K> init, size_t slab_size, size_t slabs = 4,
+                   size_t bucket_amt = 64, MemoryAllocator& alloc = heap_alloc) noexcept
+      : HashSet(slab_size, slabs, bucket_amt, alloc) {
     for (const K& key : init) insert(key);
   }
 
-  ~Hash_Set() noexcept {
+  ~HashSet() noexcept {
     clear();
 
     if (m_alloc->canAlwaysFree()) {
@@ -78,7 +78,7 @@ public:
     }
   }
 
-  Hash_Set(const Hash_Set& o) noexcept
+  HashSet(const HashSet& o) noexcept
       : len(0),
         cap(0),
         slab_bytes(o.slab_bytes),
@@ -104,14 +104,14 @@ public:
     }
   }
 
-  Hash_Set& operator=(const Hash_Set& o) noexcept {
+  HashSet& operator=(const HashSet& o) noexcept {
     if (this == &o) return *this;
-    Hash_Set tmp(o);
+    HashSet tmp(o);
     *this = std::move(tmp);
     return *this;
   }
 
-  Hash_Set(Hash_Set&& o) noexcept
+  HashSet(HashSet&& o) noexcept
       : len(o.len),
         cap(o.cap),
         slab_bytes(o.slab_bytes),
@@ -134,23 +134,23 @@ public:
     o.m_buckets = nullptr;
   }
 
-  Hash_Set& operator=(Hash_Set&& o) noexcept {
+  HashSet& operator=(HashSet&& o) noexcept {
     if (this == &o) return *this;
-    this->~Hash_Set();
-    new (this) Hash_Set(std::move(o));
+    this->~HashSet();
+    new (this) HashSet(std::move(o));
     return *this;
   }
 
   // union
-  Hash_Set operator|(const Hash_Set& other) const noexcept {
-    Hash_Set result(*this);
+  HashSet operator|(const HashSet& other) const noexcept {
+    HashSet result(*this);
     for (const auto& key : other) result.insert(key);
     return result;
   }
 
   // intersection
-  Hash_Set operator&(const Hash_Set& other) const noexcept {
-    Hash_Set result(slab_size, m_slabs.cap, bucket_amt, *m_alloc);
+  HashSet operator&(const HashSet& other) const noexcept {
+    HashSet result(slab_size, m_slabs.cap, bucket_amt, *m_alloc);
 
     for (const auto& key : *this)
       if (other.contains(key)) result.insert(key);
@@ -158,7 +158,7 @@ public:
     return result;
   }
 
-  bool operator==(const Hash_Set& other) const noexcept {
+  bool operator==(const HashSet& other) const noexcept {
     for (const auto& key : other) {
       if (!this->contains(key)) return false;
     }
@@ -315,7 +315,7 @@ public:
 
 public:
   struct Iterator {
-    using Self = Hash_Set<K, Hash, KeyEq>;
+    using Self = HashSet<K, Hash, KeyEq>;
 
     Self* set;
     size_t bucket;
@@ -349,7 +349,7 @@ public:
   };
 
   struct ConstIterator {
-    using Self = Hash_Set<K, Hash, KeyEq>;
+    using Self = HashSet<K, Hash, KeyEq>;
 
     const Self* set;
     size_t bucket;

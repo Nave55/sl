@@ -4,7 +4,7 @@
 #include "../memory/allocators.hpp"
 
 constexpr Pair<const char*, const char*> splitOnce(const char* str, const char* delim,
-                                                   Memory_Allocator& alloc = heap_alloc) {
+                                                   MemoryAllocator& alloc = heap_alloc) {
   const char* d = std::strstr(str, delim);
   if (!d) return {str, nullptr};
 

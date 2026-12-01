@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-struct Memory_Tracker {
+struct MemoryTracker {
   size_t ttl = 0;
   size_t freed = 0;
 

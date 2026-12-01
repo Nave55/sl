@@ -4,7 +4,7 @@
 #include "vector.hpp"
 
 template <typename K, typename V, typename Hash = std::hash<K>, typename KeyEq = std::equal_to<K>>
-class Hash_Map {
+class HashMap {
 public:
   struct Iterator;
   struct ConstIterator;
@@ -18,13 +18,13 @@ private:
   struct m_Node;
   Hash m_hash = Hash{};
   KeyEq m_eq = KeyEq{};
-  m_Node* m_free = nullptr;   // free list head
-  Memory_Allocator* m_alloc;  // custom allocator
+  m_Node* m_free = nullptr;  // free list head
+  MemoryAllocator* m_alloc;  // custom allocator
   m_Node** m_buckets;
   Vector<void*> m_slabs;  // raw slab pointers
 
 public:
-  explicit Hash_Map(Memory_Allocator& alloc) noexcept
+  explicit HashMap(MemoryAllocator& alloc) noexcept
       : m_alloc(&alloc),
         m_buckets(static_cast<m_Node**>(
             alloc.allocate(sizeof(m_Node*) * this->bucket_amt, alignof(m_Node*)))),
@@ -38,8 +38,8 @@ public:
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  explicit Hash_Map(size_t slab_size = 32, size_t slabs = 4, size_t bucket_amt = 64,
-                    Memory_Allocator& alloc = heap_alloc) noexcept
+  explicit HashMap(size_t slab_size = 32, size_t slabs = 4, size_t bucket_amt = 64,
+                   MemoryAllocator& alloc = heap_alloc) noexcept
       : slab_size(slab_size),
         bucket_amt(m_nextPow2(bucket_amt)),
         m_alloc(&alloc),
@@ -55,21 +55,21 @@ public:
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  explicit Hash_Map(std::initializer_list<Pair<K, V>> init, size_t bucket_amt = 64,
-                    Memory_Allocator& alloc = heap_alloc) noexcept
-      : Hash_Map(init.size(), 1, bucket_amt, alloc) {
+  explicit HashMap(std::initializer_list<Pair<K, V>> init, size_t bucket_amt = 64,
+                   MemoryAllocator& alloc = heap_alloc) noexcept
+      : HashMap(init.size(), 1, bucket_amt, alloc) {
     for (auto& [k, v] : init) insert(k, v);
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  explicit Hash_Map(std::initializer_list<Pair<K, V>> init, size_t slab_size, size_t slabs = 4,
-                    size_t bucket_amt = 64, Memory_Allocator& alloc = heap_alloc) noexcept
-      : Hash_Map(slab_size, slabs, bucket_amt, alloc) {
+  explicit HashMap(std::initializer_list<Pair<K, V>> init, size_t slab_size, size_t slabs = 4,
+                   size_t bucket_amt = 64, MemoryAllocator& alloc = heap_alloc) noexcept
+      : HashMap(slab_size, slabs, bucket_amt, alloc) {
     for (auto& [k, v] : init) insert(k, v);
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  ~Hash_Map() noexcept {
+  ~HashMap() noexcept {
     clear();
 
     if (m_alloc->canAlwaysFree()) {
@@ -81,7 +81,7 @@ public:
     }
   }
 
-  Hash_Map(const Hash_Map& o) noexcept
+  HashMap(const HashMap& o) noexcept
       : len(0),
         cap(0),
         slab_bytes(o.slab_bytes),
@@ -108,14 +108,14 @@ public:
     }
   }
 
-  Hash_Map& operator=(const Hash_Map& o) noexcept {
+  HashMap& operator=(const HashMap& o) noexcept {
     if (this == &o) return *this;
-    Hash_Map tmp(o);
+    HashMap tmp(o);
     *this = std::move(tmp);
     return *this;
   }
 
-  Hash_Map(Hash_Map&& o) noexcept
+  HashMap(HashMap&& o) noexcept
       : len(o.len),
         cap(o.cap),
         slab_bytes(o.slab_bytes),
@@ -137,14 +137,14 @@ public:
     o.slab_bytes = 0;
   }
 
-  Hash_Map& operator=(Hash_Map&& o) noexcept {
+  HashMap& operator=(HashMap&& o) noexcept {
     if (this == &o) return *this;
-    this->~Hash_Map();
-    new (this) Hash_Map(std::move(o));
+    this->~HashMap();
+    new (this) HashMap(std::move(o));
     return *this;
   }
 
-  bool operator==(const Hash_Map& other) const noexcept {
+  bool operator==(const HashMap& other) const noexcept {
     if (len != other.len) return false;
 
     for (const auto& [k, v] : other) {
@@ -411,11 +411,11 @@ public:
   }
 
   struct Iterator {
-    Hash_Map* map;
+    HashMap* map;
     size_t bucket;
     m_Node* node;
 
-    Iterator(Hash_Map* m, size_t b, m_Node* n) noexcept
+    Iterator(HashMap* m, size_t b, m_Node* n) noexcept
         : map(m),
           bucket(b),
           node(n) {}
@@ -446,11 +446,11 @@ public:
   };
 
   struct ConstIterator {
-    const Hash_Map* map;
+    const HashMap* map;
     size_t bucket;
     const m_Node* node;
 
-    ConstIterator(const Hash_Map* m, size_t b, const m_Node* n) noexcept
+    ConstIterator(const HashMap* m, size_t b, const m_Node* n) noexcept
         : map(m),
           bucket(b),
           node(n) {}
