@@ -184,7 +184,7 @@ struct Array {
   }
 
   template <typename Fn>
-  constexpr void sortCustom(Fn fn) noexcept {
+  constexpr void sortBy(Fn fn) noexcept {
     std::sort(begin(), end(), fn);
   }
 
@@ -255,7 +255,7 @@ struct Array {
 
   template <typename Rtype>
     requires std::is_arithmetic_v<Rtype> && std::is_arithmetic_v<T>
-  constexpr std::optional<Rtype> prod() const noexcept {
+  constexpr std::optional<Rtype> product() const noexcept {
     if (N == 0) return std::nullopt;
     if (N == 1) return static_cast<Rtype>(arr[0]);
     Rtype ttl = 1;
@@ -267,9 +267,7 @@ struct Array {
   constexpr std::optional<Rtype> foldl(size_t init, Fn fn) const noexcept {
     if (N == 0) return std::nullopt;
     Rtype ttl = static_cast<Rtype>(init);
-    for (size_t i = 0; i < N; ++i) {
-      fn(ttl, static_cast<Rtype>(arr[i]));
-    }
+    for (size_t i = 0; i < N; ++i) fn(ttl, arr[i]);
     return ttl;
   }
 
@@ -278,9 +276,8 @@ struct Array {
     if (N == 0) return std::nullopt;
     if (N == 1) return static_cast<Rtype>(arr[0]);
     Rtype ttl = static_cast<Rtype>(arr[0]);
-    for (size_t i = 1; i < N; ++i) {
-      fn(ttl, static_cast<Rtype>(arr[i]));
-    }
+    for (size_t i = 1; i < N; ++i) fn(ttl, static_cast<Rtype>(arr[i]));
+
     return ttl;
   }
 };
