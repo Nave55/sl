@@ -194,7 +194,7 @@ struct FixedVector {
   }
 
   template <typename Fn>
-  void sortCustom(Fn fn) noexcept {
+  void sortBy(Fn fn) noexcept {
     std::sort(begin(), end(), fn);
   }
 
@@ -308,7 +308,7 @@ struct FixedVector {
 
   template <typename Rtype>
     requires std::is_arithmetic_v<Rtype> && std::is_arithmetic_v<T>
-  std::optional<Rtype> prod() const noexcept {
+  std::optional<Rtype> product() const noexcept {
     if (len == 0) return std::nullopt;
     if (len == 1) return static_cast<Rtype>(arr[0]);
     Rtype ttl = 1;
@@ -317,10 +317,10 @@ struct FixedVector {
   }
 
   template <typename Rtype, typename Fn>
-  std::optional<Rtype> foldl(size_t init, Fn fn) const noexcept {
+  std::optional<Rtype> foldl(Rtype init, Fn fn) const noexcept {
     if (len == 0) return std::nullopt;
     Rtype ttl = init;
-    for (size_t i = 0; i < len; ++i) fn(ttl, static_cast<Rtype>(arr[i]));
+    for (size_t i = 0; i < len; ++i) fn(ttl, arr[i]);
     return ttl;
   }
 
