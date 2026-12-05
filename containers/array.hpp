@@ -212,6 +212,15 @@ struct Array {
     return std::nullopt;
   }
 
+  int countValues(T x) const noexcept {
+    int ttl = 0;
+    for (size_t i = 0; i < N; i++) {
+      if (arr[i] == x) ttl++;
+    }
+
+    return ttl;
+  }
+
   constexpr void orderedRemove(size_t ind) noexcept {
     if (ind >= N) return;
     for (size_t i = ind; i + 1 < N; ++i) {
@@ -241,6 +250,21 @@ struct Array {
   template <typename Fn>
   constexpr void mapIter(Fn fn) noexcept {
     for (size_t i = 0; i < N; ++i) fn(arr[i]);
+  }
+
+  template <typename Out, typename Fn>
+  size_t filter(Out& out, Fn fn) {
+    size_t count = 0;
+    for (size_t i = 0; i < N; ++i) {
+      if (fn(arr[i])) {
+        if constexpr (requires { out.emplaceBack(arr[i]); }) {
+          out.emplaceBack(arr[i]);
+        } else {
+          out[count++] = arr[i];
+        }
+      }
+    }
+    return count;
   }
 
   template <typename Rtype>

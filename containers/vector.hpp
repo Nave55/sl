@@ -277,6 +277,15 @@ public:
     return std::nullopt;
   }
 
+  int countValues(T x) const noexcept {
+    int ttl = 0;
+    for (size_t i = 0; i < len; i++) {
+      if (ptr[i] == x) ttl++;
+    }
+
+    return ttl;
+  }
+
   void extend(size_t new_size, T val = T()) noexcept {
     if (new_size > cap) m_resizeCapacity(new_size);
     for (size_t i = len; i < new_size; ++i) ptr[i] = val;
@@ -361,6 +370,21 @@ public:
   Vector& mapIter(Fn fn) noexcept {
     for (size_t i = 0; i < len; ++i) fn(ptr[i]);
     return *this;
+  }
+
+  template <typename Out, typename Fn>
+  size_t filter(Out& out, Fn fn) {
+    size_t count = 0;
+    for (size_t i = 0; i < len; ++i) {
+      if (fn(ptr[i])) {
+        if constexpr (requires { out.emplaceBack(ptr[i]); }) {
+          out.emplaceBack(ptr[i]);
+        } else {
+          out[count++] = ptr[i];
+        }
+      }
+    }
+    return count;
   }
 
   template <typename Rtype>

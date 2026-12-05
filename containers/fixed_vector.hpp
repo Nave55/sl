@@ -223,7 +223,7 @@ struct FixedVector {
     return std::nullopt;
   }
 
-  int count(T x) const noexcept {
+  int countValues(T x) const noexcept {
     int ttl = 0;
     for (size_t i = 0; i < len; i++) {
       if (arr[i] == x) ttl++;
@@ -303,6 +303,21 @@ struct FixedVector {
   template <typename Fn>
   void mapIter(Fn fn) noexcept {
     for (size_t i = 0; i < len; ++i) fn(arr[i]);
+  }
+
+  template <typename Out, typename Fn>
+  size_t filter(Out& out, Fn fn) {
+    size_t count = 0;
+    for (size_t i = 0; i < len; ++i) {
+      if (fn(arr[i])) {
+        if constexpr (requires { out.emplaceBack(arr[i]); }) {
+          out.emplaceBack(arr[i]);
+        } else {
+          out[count++] = arr[i];
+        }
+      }
+    }
+    return count;
   }
 
   template <typename Rtype>
