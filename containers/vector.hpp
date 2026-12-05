@@ -277,6 +277,25 @@ public:
     return std::nullopt;
   }
 
+  template <typename Compare>
+  std::optional<int> binarySearch(const T& x, Compare cmp) const noexcept {
+    int low = 0;
+    int high = static_cast<int>(len) - 1;
+
+    while (low <= high) {
+      int mid = low + ((high - low) / 2);
+      if (cmp(ptr[mid], x)) {
+        low = mid + 1;
+      } else if (cmp(x, ptr[mid])) {
+        high = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+
+    return std::nullopt;
+  }
+
   int countValues(T x) const noexcept {
     int ttl = 0;
     for (size_t i = 0; i < len; i++) {

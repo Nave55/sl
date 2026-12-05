@@ -12,12 +12,12 @@ struct Pair {
     return x == other.x && y == other.y;
   }
 
-  template <typename PrintFn>
-  constexpr void print(PrintFn printFn) const noexcept {
+  template <typename PrintFn, typename PrintFn2>
+  constexpr void print(PrintFn printFn, PrintFn2 printFn2) const noexcept {
     std::printf("[");
     printFn(x);
     printf(", ");
-    printFn(y);
+    printFn2(y);
     printf("]\n");
   }
 };

@@ -212,6 +212,25 @@ struct Array {
     return std::nullopt;
   }
 
+  template <typename Compare>
+  constexpr std::optional<int> binarySearch(const T& x, Compare cmp) const noexcept {
+    int low = 0;
+    int high = static_cast<int>(N) - 1;
+
+    while (low <= high) {
+      int mid = low + ((high - low) / 2);
+      if (cmp(arr[mid], x)) {
+        low = mid + 1;
+      } else if (cmp(x, arr[mid])) {
+        high = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+
+    return std::nullopt;
+  }
+
   int countValues(T x) const noexcept {
     int ttl = 0;
     for (size_t i = 0; i < N; i++) {

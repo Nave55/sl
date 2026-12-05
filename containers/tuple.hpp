@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <type_traits>
 #include <utility>
 
 template <size_t I, typename T>
@@ -10,6 +11,7 @@ struct TupleLeaf {
   constexpr TupleLeaf() = default;
 
   template <typename U>
+    requires(!std::is_same_v<std::remove_cvref_t<U>, TupleLeaf>)
   constexpr explicit TupleLeaf(U&& v)
       : value(std::forward<U>(v)) {}
 };
@@ -50,30 +52,31 @@ struct Tuple : TupleImpl<std::index_sequence_for<Ts...>, Ts...> {
   constexpr Tuple() = default;
 
   template <typename... Us>
-    requires(sizeof...(Us) == sizeof...(Ts))
+    requires(sizeof...(Us) == sizeof...(Ts) &&
+             !(sizeof...(Ts) == 1 && (std::is_same_v<std::remove_cvref_t<Us>, Tuple> || ...)))
   constexpr explicit Tuple(Us&&... us)
       : Base(std::forward<Us>(us)...) {}
 
   template <size_t I>
-  constexpr decltype(auto) get() & {
+  constexpr Nth_t<I>& get() & {
     static_assert(I < sizeof...(Ts));
     return static_cast<Leaf_t<I>&>(*this).value;
   }
 
   template <size_t I>
-  constexpr decltype(auto) get() const& {
+  constexpr const Nth_t<I>& get() const& {
     static_assert(I < sizeof...(Ts));
     return static_cast<const Leaf_t<I>&>(*this).value;
   }
 
   template <size_t I>
-  constexpr decltype(auto) get() && {
+  constexpr Nth_t<I>&& get() && {
     static_assert(I < sizeof...(Ts));
     return std::move(static_cast<Leaf_t<I>&>(*this).value);
   }
 
   template <size_t I>
-  constexpr decltype(auto) get() const&& {
+  constexpr const Nth_t<I>&& get() const&& {
     static_assert(I < sizeof...(Ts));
     return std::move(static_cast<const Leaf_t<I>&>(*this).value);
   }

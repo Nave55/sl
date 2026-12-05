@@ -1,7 +1,9 @@
 #pragma once
 
+#include "../containers/pair.hpp"
 #include "../containers/str.hpp"
 #include "../containers/string.hpp"
+#include "../containers/vec.hpp"
 
 // prints mostly for use in container prints
 inline void printDigit(int v) noexcept {
@@ -26,6 +28,21 @@ inline void printChar(char c) noexcept {
 
 inline void printString(String s) noexcept {
   s.print();
+}
+
+template <typename A, typename B, typename PrintFn, typename PrintFn2>
+inline void printPair(Pair<A, B> s, PrintFn printFn, PrintFn2 printFn2) noexcept {
+  s.print(printFn, printFn2);
+}
+
+template <typename T, typename PrintFn>
+inline void printVec2(Vec2<T> s, PrintFn printFn) noexcept {
+  s.print(printFn);
+}
+
+template <typename T, typename PrintFn>
+inline void printVec3(Vec2<T> s, PrintFn printFn) noexcept {
+  s.print(printFn);
 }
 
 // overloads for generic printing
@@ -61,4 +78,9 @@ inline void printVal(String s) noexcept {
 template <size_t N>
 inline void printVal(Str<N> s) noexcept {
   s.print();
+}
+
+template <typename A, typename B, typename PrintFn, typename PrintFn2>
+inline void printVal(Pair<A, B> s, PrintFn printFn, PrintFn2 printFn2) noexcept {
+  s.print(printFn, printFn2);
 }
