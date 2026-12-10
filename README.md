@@ -21,9 +21,9 @@
 - **FixedPriorityQueue** - FixedPriorityQueue\<T, N, Compare>
 - **Priority Queue** - PriorityQueue\<T, Compare>
 - **Intrusive Priority Queue** - IntrusivePriorityQueue\<T, Compare>, AllocatedIntrusivePriorityQueue\<T, Compare>
-- **Singly-Linked List** - SList\<T>, IntrusiveSList\<T>
-- **Doubly-Linked List** - DList\<T>, IntrusiveDList\<T>
-- **Circular List** - CList\<T>, IntrusiveCList\<T>
+- **Singly-Linked List** - SList\<T>, AllcocatedSList\<T>
+- **Doubly-Linked List** - DList\<T>, AllocatedList\<T>
+- **Circular List** - CList\<T>, AllocatedCList\<T>
 - **Hash Table** - Hash_Map\<K, V>
 - **Hash Set** - Hash_Set\<V> 
 - **Dynamic String** - String
