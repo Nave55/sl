@@ -1,5 +1,10 @@
 #pragma once
 
+#include <bit>
+#include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <utility>
 #include "pair.hpp"
 #include "vector.hpp"
 
@@ -8,326 +13,208 @@ class HashMap {
 public:
   struct Iterator;
   struct ConstIterator;
-  size_t len = 0;          // amount of entries in hashmap
-  size_t cap = 0;          // total node capacity
-  size_t slab_bytes = 0;   // bytes per slab
-  size_t slab_size = 32;   // nodes per slab
-  size_t bucket_amt = 64;  // number of buckets
+
+  static constexpr size_t kDefaultSlabNodes = 32;
+  static constexpr size_t kDefaultBuckets = 64;
+  static constexpr size_t kMaxAutoSlabNodes = 4096;
+
+  size_t len = 0;
+  size_t cap = 0;
+  size_t slab_bytes = 0;
+  size_t slab_size = kDefaultSlabNodes;
+  size_t bucket_amt = kDefaultBuckets;
 
 private:
-  struct m_Node;
+  struct m_Node {
+    size_t hash;
+    K key;
+    V value;
+    m_Node* next = nullptr;
+
+    template <typename KK, typename VV>
+    m_Node(size_t h, KK&& k, VV&& v) noexcept
+        : hash(h),
+          key(std::forward<KK>(k)),
+          value(std::forward<VV>(v)),
+          next(nullptr) {}
+  };
+
   Hash m_hash = Hash{};
   KeyEq m_eq = KeyEq{};
-  m_Node* m_free = nullptr;  // free list head
-  MemoryAllocator* m_alloc;  // custom allocator
-  m_Node** m_buckets;
-  Vector<void*> m_slabs;  // raw slab pointers
+  m_Node* m_free = nullptr;
+  MemoryAllocator* m_alloc = nullptr;
+  m_Node** m_buckets = nullptr;
+  Vector<void*> m_slabs;
 
 public:
   explicit HashMap(MemoryAllocator& alloc) noexcept
-      : m_alloc(&alloc),
-        m_buckets(static_cast<m_Node**>(
-            alloc.allocate(sizeof(m_Node*) * this->bucket_amt, alignof(m_Node*)))),
-        m_slabs(0, 4, alloc) {
-    if (!m_buckets) panic("UnorderedMap: bucket allocation failed");
-    for (size_t i = 0; i < this->bucket_amt; ++i) m_buckets[i] = nullptr;
+      : HashMap(kDefaultSlabNodes, 4, kDefaultBuckets, alloc) {}
 
-    if (sizeof(m_Node) % alignof(m_Node) != 0)
-      panic("UnorderedMap: Node size must be multiple of alignment");
-
-    slab_bytes = slab_size * sizeof(m_Node);
-  }
-
-  explicit HashMap(size_t slab_size = 32, size_t slabs = 4, size_t bucket_amt = 64,
+  explicit HashMap(size_t initial_slab_size = kDefaultSlabNodes, size_t initial_slabs = 4,
+                   size_t initial_buckets = kDefaultBuckets,
                    MemoryAllocator& alloc = heap_alloc) noexcept
-      : slab_size(slab_size),
-        bucket_amt(m_nextPow2(bucket_amt)),
+      : cap(0),
+        slab_bytes(0),
+        slab_size(initial_slab_size == 0 ? 1 : initial_slab_size),
+        bucket_amt(m_nextPow2(initial_buckets)),
         m_alloc(&alloc),
-        m_buckets(static_cast<m_Node**>(
-            alloc.allocate(sizeof(m_Node*) * this->bucket_amt, alignof(m_Node*)))),
-        m_slabs(0, slabs, alloc) {
-    if (!m_buckets) panic("UnorderedMap: bucket allocation failed");
-    for (size_t i = 0; i < this->bucket_amt; ++i) m_buckets[i] = nullptr;
-
-    if (sizeof(m_Node) % alignof(m_Node) != 0)
-      panic("UnorderedMap: Node size must be multiple of alignment");
-
+        m_buckets(m_allocBuckets(bucket_amt)),
+        m_slabs(0, initial_slabs == 0 ? 1 : initial_slabs, alloc) {
+    m_validateNodeLayout();
     slab_bytes = slab_size * sizeof(m_Node);
   }
 
-  explicit HashMap(std::initializer_list<Pair<K, V>> init, size_t bucket_amt = 64,
-                   MemoryAllocator& alloc = heap_alloc) noexcept
-      : HashMap(init.size(), 1, bucket_amt, alloc) {
-    for (auto& [k, v] : init) insert(k, v);
-    slab_bytes = slab_size * sizeof(m_Node);
+  HashMap(std::initializer_list<Pair<K, V>> init, size_t initial_buckets = kDefaultBuckets,
+          MemoryAllocator& alloc = heap_alloc) noexcept
+      : HashMap(kDefaultSlabNodes, 4, initial_buckets, alloc) {
+    for (const auto& [k, v] : init) insert(k, v);
   }
 
-  explicit HashMap(std::initializer_list<Pair<K, V>> init, size_t slab_size, size_t slabs = 4,
-                   size_t bucket_amt = 64, MemoryAllocator& alloc = heap_alloc) noexcept
-      : HashMap(slab_size, slabs, bucket_amt, alloc) {
-    for (auto& [k, v] : init) insert(k, v);
-    slab_bytes = slab_size * sizeof(m_Node);
+  HashMap(std::initializer_list<Pair<K, V>> init, size_t initial_slab_size,
+          size_t initial_slabs = 4, size_t initial_buckets = kDefaultBuckets,
+          MemoryAllocator& alloc = heap_alloc) noexcept
+      : HashMap(initial_slab_size, initial_slabs, initial_buckets, alloc) {
+    for (const auto& [k, v] : init) insert(k, v);
   }
 
   ~HashMap() noexcept {
     clear();
-
-    if (m_alloc->canAlwaysFree()) {
-      m_alloc->free(m_buckets);
-      for (size_t i = 0; i < m_slabs.len; ++i) {
-        auto val = m_slabs.at(i);
-        if (val.has_value()) m_alloc->free(static_cast<void*>(val.value()));
-      }
-    }
+    m_releaseStorage();
   }
 
-  HashMap(const HashMap& o) noexcept
+  HashMap(const HashMap& other) noexcept
       : len(0),
         cap(0),
-        slab_bytes(o.slab_bytes),
-        slab_size(o.slab_size),
-        bucket_amt(o.bucket_amt),
-        m_hash(o.m_hash),
-        m_eq(o.m_eq),
+        slab_bytes(other.slab_bytes),
+        slab_size(other.slab_size),
+        bucket_amt(other.bucket_amt),
+        m_hash(other.m_hash),
+        m_eq(other.m_eq),
         m_free(nullptr),
-        m_alloc(o.m_alloc),
-        m_buckets(static_cast<m_Node**>(
-            m_alloc->allocate(sizeof(m_Node*) * bucket_amt, alignof(m_Node*)))),
-        m_slabs(0, o.m_slabs.cap, *m_alloc) {
-    if (!m_buckets) panic("HashMap copy: bucket allocation failed");
-    for (size_t i = 0; i < bucket_amt; ++i) m_buckets[i] = nullptr;
+        m_alloc(other.m_alloc),
+        m_buckets(m_alloc ? m_allocBuckets(other.bucket_amt) : nullptr),
+        m_slabs(0, other.m_slabs.cap > 0 ? other.m_slabs.cap : 1,
+                other.m_alloc ? *other.m_alloc : heap_alloc) {
+    if (!m_alloc) return;
+    m_validateNodeLayout();
 
-    for (size_t i = 0; i < o.m_slabs.len; ++i) m_allocSlab();
-
-    for (size_t i = 0; i < o.bucket_amt; ++i) {
-      m_Node* cur = o.m_buckets[i];
-      while (cur) {
-        insert(cur->key, cur->value);
-        cur = cur->next;
-      }
+    for (const auto& [k, v] : other) {
+      insert(k, v);
     }
   }
 
-  HashMap& operator=(const HashMap& o) noexcept {
-    if (this == &o) return *this;
-    HashMap tmp(o);
-    *this = std::move(tmp);
+  HashMap& operator=(const HashMap& other) noexcept {
+    if (this == &other) return *this;
+    HashMap copy(other);
+    *this = std::move(copy);
     return *this;
   }
 
-  HashMap(HashMap&& o) noexcept
-      : len(o.len),
-        cap(o.cap),
-        slab_bytes(o.slab_bytes),
-        slab_size(o.slab_size),
-        bucket_amt(o.bucket_amt),
-        m_hash(std::move(o.m_hash)),
-        m_eq(std::move(o.m_eq)),
-        m_free(o.m_free),
-        m_alloc(o.m_alloc),
-        m_buckets(o.m_buckets),
-        m_slabs(std::move(o.m_slabs)) {
-    o.m_alloc = nullptr;
-    o.m_buckets = nullptr;
-    o.len = 0;
-    o.cap = 0;
-    o.bucket_amt = 0;
-    o.m_free = nullptr;
-    o.slab_size = 0;
-    o.slab_bytes = 0;
+  HashMap(HashMap&& other) noexcept
+      : len(other.len),
+        cap(other.cap),
+        slab_bytes(other.slab_bytes),
+        slab_size(other.slab_size),
+        bucket_amt(other.bucket_amt),
+        m_hash(std::move(other.m_hash)),
+        m_eq(std::move(other.m_eq)),
+        m_free(other.m_free),
+        m_alloc(other.m_alloc),
+        m_buckets(other.m_buckets),
+        m_slabs(std::move(other.m_slabs)) {
+    other.len = 0;
+    other.cap = 0;
+    other.slab_bytes = 0;
+    other.slab_size = 0;
+    other.bucket_amt = 0;
+    other.m_free = nullptr;
+    other.m_alloc = nullptr;
+    other.m_buckets = nullptr;
   }
 
-  HashMap& operator=(HashMap&& o) noexcept {
-    if (this == &o) return *this;
-    this->~HashMap();
-    new (this) HashMap(std::move(o));
+  HashMap& operator=(HashMap&& other) noexcept {
+    if (this == &other) return *this;
+
+    clear();
+    m_releaseStorage();
+
+    len = other.len;
+    cap = other.cap;
+    slab_bytes = other.slab_bytes;
+    slab_size = other.slab_size;
+    bucket_amt = other.bucket_amt;
+    m_hash = std::move(other.m_hash);
+    m_eq = std::move(other.m_eq);
+    m_free = other.m_free;
+    m_alloc = other.m_alloc;
+    m_buckets = other.m_buckets;
+    m_slabs = std::move(other.m_slabs);
+
+    other.len = 0;
+    other.cap = 0;
+    other.slab_bytes = 0;
+    other.slab_size = 0;
+    other.bucket_amt = 0;
+    other.m_free = nullptr;
+    other.m_alloc = nullptr;
+    other.m_buckets = nullptr;
+
     return *this;
   }
 
-  bool operator==(const HashMap& other) const noexcept {
+  [[nodiscard]] bool operator==(const HashMap& other) const noexcept {
     if (len != other.len) return false;
 
     for (const auto& [k, v] : other) {
-      auto val = find(k);
-      if (!val || *val != v) return false;
+      const V* found = find(k);
+      if (!found || !(*found == v)) return false;
     }
-
     return true;
   }
 
-  V* operator[](const K& key) noexcept {
+  [[nodiscard]] V* operator[](const K& key) noexcept {
     return find(key);
   }
 
-  const V* operator[](const K& key) const noexcept {
+  [[nodiscard]] const V* operator[](const K& key) const noexcept {
     return find(key);
   }
 
-  std::optional<V&> at(const K& key) noexcept {
-    auto val = find(key);
+  [[nodiscard]] std::optional<V&> at(const K& key) noexcept {
+    V* val = find(key);
     if (!val) return std::nullopt;
     return *val;
   }
 
-  std::optional<const V&> at(const K& key) const noexcept {
-    auto val = find(key);
+  [[nodiscard]] std::optional<const V&> at(const K& key) const noexcept {
+    const V* val = find(key);
     if (!val) return std::nullopt;
     return *val;
   }
 
   V& atOrInsert(const K& key) noexcept {
-    if (len * 4 > bucket_amt * 3) rehash(bucket_amt * 2);
-
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
-
-    m_Node* n = m_buckets[i];
-    while (n) {
-      if (n->hash == h && m_eq(n->key, key)) return n->value;
-      n = n->next;
-    }
-
-    m_Node* newNode = m_allocNode(h, key, V{});
-    newNode->next = m_buckets[i];
-    m_buckets[i] = newNode;
-    ++len;
-    return newNode->value;
+    return m_insertOrAssign(key, V{}, /*overwrite=*/false);
   }
 
-  template <typename PrintKey, typename PrintVal>
-  void print(PrintKey printKey, PrintVal printVal) const noexcept {
-    std::printf("HashMap {\n");
-    for (auto&& [k, v] : *this) {
-      std::printf("  ");
-      printKey(k);
-      std::printf(" => ");
-      printVal(v);
-      std::printf("\n");
-    }
-    std::printf("}\n");
-  }
-
-  void printInfo() const noexcept {
-    std::printf("Slabs: %zu\n", m_slabs.len);
-    std::printf("Slab Size: %zu\n", slab_size);
-    std::printf("Bucket Amt: %zu\n", bucket_amt);
-  }
-
-  size_t size() const noexcept {
-    return len;
-  }
-
-  size_t slabAmt() const noexcept {
-    return m_slabs.len;
-  }
-
-  size_t remainingCapacity() const noexcept {
-    return cap - len;
-  }
-
-  void insert(const K& key, const V& value) noexcept {
-    if (len * 4 > bucket_amt * 3) rehash(bucket_amt * 2);
-
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
-
-    m_Node* n = m_buckets[i];
-    while (n) {
-      if (n->hash == h && m_eq(n->key, key)) {
-        n->value = value;
-        return;
-      }
-      n = n->next;
-    }
-
-    m_Node* newNode = m_allocNode(h, key, value);
-    newNode->next = m_buckets[i];
-    m_buckets[i] = newNode;
-    ++len;
-  }
-
-  void insert(K&& key, V&& value) noexcept {
-    if (len * 4 > bucket_amt * 3) rehash(bucket_amt * 2);
-
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
-
-    m_Node* n = m_buckets[i];
-    while (n) {
-      if (n->hash == h && m_eq(n->key, key)) {
-        n->value = std::move(value);
-        return;
-      }
-      n = n->next;
-    }
-
-    m_Node* newNode = m_allocNode(h, std::move(key), std::move(value));
-    newNode->next = m_buckets[i];
-    m_buckets[i] = newNode;
-    ++len;
-  }
-
-  void insert(const K& key, V&& value) noexcept {
-    if (len * 4 > bucket_amt * 3) rehash(bucket_amt * 2);
-
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
-
-    m_Node* n = m_buckets[i];
-    while (n) {
-      if (n->hash == h && m_eq(n->key, key)) {
-        n->value = std::move(value);
-        return;
-      }
-      n = n->next;
-    }
-
-    m_Node* newNode = m_allocNode(h, key, std::move(value));
-    newNode->next = m_buckets[i];
-    m_buckets[i] = newNode;
-    ++len;
-  }
-
-  void insert(K&& key, const V& value) noexcept {
-    if (len * 4 > bucket_amt * 3) rehash(bucket_amt * 2);
-
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
-
-    m_Node* n = m_buckets[i];
-    while (n) {
-      if (n->hash == h && m_eq(n->key, key)) {
-        n->value = value;
-        return;
-      }
-      n = n->next;
-    }
-
-    m_Node* newNode = m_allocNode(h, std::move(key), value);
-    newNode->next = m_buckets[i];
-    m_buckets[i] = newNode;
-    ++len;
+  template <typename KK, typename VV>
+  void insert(KK&& key, VV&& value) noexcept {
+    m_insertOrAssign(std::forward<KK>(key), std::forward<VV>(value), /*overwrite=*/true);
   }
 
   bool erase(const K& key) noexcept {
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
+    if (!m_buckets || bucket_amt == 0) return false;
+
+    const size_t h = m_hashKey(key);
+    const size_t idx = m_bucketIndex(h, bucket_amt);
 
     m_Node* prev = nullptr;
-    m_Node* curr = m_buckets[i];
-
+    m_Node* curr = m_buckets[idx];
     while (curr) {
       if (curr->hash == h && m_eq(curr->key, key)) {
         if (prev)
           prev->next = curr->next;
         else
-          m_buckets[i] = curr->next;
+          m_buckets[idx] = curr->next;
 
         curr->~m_Node();
         m_freeNode(curr);
@@ -340,12 +227,13 @@ public:
     return false;
   }
 
-  V* find(const K& key) noexcept {
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
+  [[nodiscard]] V* find(const K& key) noexcept {
+    if (!m_buckets || bucket_amt == 0) return nullptr;
 
-    m_Node* n = m_buckets[i];
+    const size_t h = m_hashKey(key);
+    const size_t idx = m_bucketIndex(h, bucket_amt);
+
+    m_Node* n = m_buckets[idx];
     while (n) {
       if (n->hash == h && m_eq(n->key, key)) return &n->value;
       n = n->next;
@@ -353,12 +241,13 @@ public:
     return nullptr;
   }
 
-  const V* find(const K& key) const noexcept {
-    const size_t raw = m_hash(key);
-    const size_t h = m_mixHash(raw);
-    const size_t i = h & (bucket_amt - 1);
+  [[nodiscard]] const V* find(const K& key) const noexcept {
+    if (!m_buckets || bucket_amt == 0) return nullptr;
 
-    const m_Node* n = m_buckets[i];
+    const size_t h = m_hashKey(key);
+    const size_t idx = m_bucketIndex(h, bucket_amt);
+
+    const m_Node* n = m_buckets[idx];
     while (n) {
       if (n->hash == h && m_eq(n->key, key)) return &n->value;
       n = n->next;
@@ -366,11 +255,16 @@ public:
     return nullptr;
   }
 
-  bool contains(const K& key) const noexcept {
+  [[nodiscard]] bool contains(const K& key) const noexcept {
     return find(key) != nullptr;
   }
 
   void clear() noexcept {
+    if (!m_buckets) {
+      len = 0;
+      return;
+    }
+
     for (size_t i = 0; i < bucket_amt; ++i) {
       m_Node* n = m_buckets[i];
       m_buckets[i] = nullptr;
@@ -385,78 +279,82 @@ public:
   }
 
   void rehash(size_t new_cap) noexcept {
-    new_cap = m_nextPow2(new_cap);
-    const size_t old_cap = bucket_amt;
+    if (!m_alloc) return;
 
-    m_Node** new_buckets =
-        static_cast<m_Node**>(m_alloc->allocate(sizeof(m_Node*) * new_cap, alignof(m_Node*)));
-    if (!new_buckets) panic("UnorderedMap::rehash: bucket allocation failed");
+    const size_t target = m_nextPow2(new_cap);
+    if (target == bucket_amt && m_buckets) return;
 
-    for (size_t i = 0; i < new_cap; ++i) new_buckets[i] = nullptr;
-
-    for (size_t i = 0; i < old_cap; ++i) {
+    m_Node** new_buckets = m_allocBuckets(target);
+    for (size_t i = 0; i < bucket_amt; ++i) {
       m_Node* n = m_buckets[i];
       while (n) {
         m_Node* next = n->next;
-        const size_t idx = n->hash & (new_cap - 1);
+        const size_t idx = m_bucketIndex(n->hash, target);
         n->next = new_buckets[idx];
         new_buckets[idx] = n;
         n = next;
       }
     }
 
-    if (m_alloc->canAlwaysFree()) m_alloc->free(m_buckets);
+    if (m_buckets && m_alloc->canAlwaysFree()) {
+      m_alloc->free(m_buckets);
+    }
     m_buckets = new_buckets;
-    bucket_amt = new_cap;
+    bucket_amt = target;
   }
 
-  struct Iterator {
-    HashMap* map;
-    size_t bucket;
-    m_Node* node;
+  [[nodiscard]] size_t size() const noexcept {
+    return len;
+  }
 
-    Iterator(HashMap* m, size_t b, m_Node* n) noexcept
-        : map(m),
-          bucket(b),
-          node(n) {}
+  [[nodiscard]] size_t slabAmt() const noexcept {
+    return m_slabs.len;
+  }
 
-    auto operator*() const noexcept {
-      return Pair<const K&, V&>(node->key, node->value);
+  [[nodiscard]] size_t remainingCapacity() const noexcept {
+    return cap >= len ? cap - len : 0;
+  }
+
+  template <typename PrintKey, typename PrintVal>
+  void print(PrintKey printKey, PrintVal printVal) const noexcept {
+    std::printf("HashMap {\n");
+    for (const auto& [k, v] : *this) {
+      std::printf("  ");
+      printKey(k);
+      std::printf(" => ");
+      printVal(v);
+      std::printf("\n");
     }
+    std::printf("}\n");
+  }
 
-    m_Node* operator->() const noexcept {
-      return node;
-    }
-
-    Iterator& operator++() noexcept {
-      if (node) node = node->next;
-      while (!node && ++bucket < map->bucket_amt) {
-        node = map->m_buckets[bucket];
-      }
-      return *this;
-    }
-
-    bool operator==(const Iterator& other) const noexcept {
-      return node == other.node && bucket == other.bucket;
-    }
-
-    bool operator!=(const Iterator& other) const noexcept {
-      return !(*this == other);
-    }
-  };
+  void printInfo() const noexcept {
+    std::printf("Slabs: %zu\n", m_slabs.len);
+    std::printf("Slab Size: %zu\n", slab_size);
+    std::printf("Bucket Amt: %zu\n", bucket_amt);
+    std::printf("Capacity: %zu (Used: %zu)\n", cap, len);
+  }
 
   struct ConstIterator {
-    const HashMap* map;
-    size_t bucket;
-    const m_Node* node;
+    using iterator_category = std::forward_iterator_tag;
+    using iterator_concept = std::forward_iterator_tag;
+    using difference_type = std::ptrdiff_t;
+    using value_type = Pair<const K&, const V&>;
+    using pointer = void;
+    using reference = Pair<const K&, const V&>;
 
+    const HashMap* map = nullptr;
+    size_t bucket = 0;
+    const m_Node* node = nullptr;
+
+    ConstIterator() noexcept = default;
     ConstIterator(const HashMap* m, size_t b, const m_Node* n) noexcept
         : map(m),
           bucket(b),
           node(n) {}
 
-    auto operator*() const noexcept {
-      return Pair<const K&, const V&>(node->key, node->value);
+    reference operator*() const noexcept {
+      return reference(node->key, node->value);
     }
 
     const m_Node* operator->() const noexcept {
@@ -465,72 +363,149 @@ public:
 
     ConstIterator& operator++() noexcept {
       if (node) node = node->next;
-      while (!node && ++bucket < map->bucket_amt) node = map->m_buckets[bucket];
+      while (!node && map && ++bucket < map->bucket_amt) {
+        node = map->m_buckets[bucket];
+      }
       return *this;
     }
 
-    bool operator==(const ConstIterator& other) const noexcept {
-      return node == other.node && bucket == other.bucket;
+    ConstIterator operator++(int) noexcept {
+      ConstIterator tmp = *this;
+      ++(*this);
+      return tmp;
     }
 
-    bool operator!=(const ConstIterator& other) const noexcept {
-      return !(*this == other);
+    [[nodiscard]] bool operator==(const ConstIterator& other) const noexcept = default;
+  };
+
+  struct Iterator {
+    using iterator_category = std::forward_iterator_tag;
+    using iterator_concept = std::forward_iterator_tag;
+    using difference_type = std::ptrdiff_t;
+    using value_type = Pair<const K&, V&>;
+    using pointer = void;
+    using reference = Pair<const K&, V&>;
+
+    HashMap* map = nullptr;
+    size_t bucket = 0;
+    m_Node* node = nullptr;
+
+    Iterator() noexcept = default;
+    Iterator(HashMap* m, size_t b, m_Node* n) noexcept
+        : map(m),
+          bucket(b),
+          node(n) {}
+
+    [[nodiscard]] operator ConstIterator() const noexcept {
+      return ConstIterator(map, bucket, node);
+    }
+
+    reference operator*() const noexcept {
+      return reference(node->key, node->value);
+    }
+
+    m_Node* operator->() const noexcept {
+      return node;
+    }
+
+    Iterator& operator++() noexcept {
+      if (node) node = node->next;
+      while (!node && map && ++bucket < map->bucket_amt) {
+        node = map->m_buckets[bucket];
+      }
+      return *this;
+    }
+
+    Iterator operator++(int) noexcept {
+      Iterator tmp = *this;
+      ++(*this);
+      return tmp;
+    }
+
+    [[nodiscard]] bool operator==(const Iterator& other) const noexcept = default;
+
+    [[nodiscard]] bool operator==(const ConstIterator& other) const noexcept {
+      return static_cast<ConstIterator>(*this) == other;
     }
   };
 
-  Iterator begin() noexcept {
-    for (size_t i = 0; i < bucket_amt; ++i)
+  [[nodiscard]] Iterator begin() noexcept {
+    if (!m_buckets) return end();
+    for (size_t i = 0; i < bucket_amt; ++i) {
       if (m_buckets[i]) return Iterator(this, i, m_buckets[i]);
+    }
     return end();
   }
 
-  Iterator end() noexcept {
+  [[nodiscard]] Iterator end() noexcept {
     return Iterator(this, bucket_amt, nullptr);
   }
 
-  ConstIterator begin() const noexcept {
-    for (size_t i = 0; i < bucket_amt; ++i)
-      if (m_buckets[i]) return ConstIterator(this, i, m_buckets[i]);
-    return end();
+  [[nodiscard]] ConstIterator begin() const noexcept {
+    return cbegin();
   }
 
-  ConstIterator end() const noexcept {
+  [[nodiscard]] ConstIterator end() const noexcept {
+    return cend();
+  }
+
+  [[nodiscard]] ConstIterator cbegin() const noexcept {
+    if (!m_buckets) return cend();
+    for (size_t i = 0; i < bucket_amt; ++i) {
+      if (m_buckets[i]) return ConstIterator(this, i, m_buckets[i]);
+    }
+    return cend();
+  }
+
+  [[nodiscard]] ConstIterator cend() const noexcept {
     return ConstIterator(this, bucket_amt, nullptr);
   }
 
 private:
-  struct m_Node {
-    size_t hash;
-    K key;
-    V value;
-    m_Node* next;
-
-    m_Node(size_t h, const K& k, const V& v) noexcept
-        : hash(h),
-          key(k),
-          value(v),
-          next(nullptr) {}
-
-    m_Node(size_t h, K&& k, V&& v) noexcept
-        : hash(h),
-          key(std::move(k)),
-          value(std::move(v)),
-          next(nullptr) {}
-  };
-
-  static size_t m_nextPow2(size_t x) noexcept {
-    if (x == 0) return 1;
-    --x;
-    x |= x >> 1;
-    x |= x >> 2;
-    x |= x >> 4;
-    x |= x >> 8;
-    x |= x >> 16;
-    if constexpr (sizeof(size_t) == 8) x |= x >> 32;
-    return x + 1;
+  void m_validateNodeLayout() const noexcept {
+    if (sizeof(m_Node) % alignof(m_Node) != 0) {
+      panic("HashMap: Node size must be multiple of alignment");
+    }
   }
 
-  static size_t m_mixHash(size_t h) noexcept {
+  m_Node** m_allocBuckets(size_t count) const noexcept {
+    m_Node** buckets =
+        static_cast<m_Node**>(m_alloc->allocate(sizeof(m_Node*) * count, alignof(m_Node*)));
+    if (!buckets) panic("HashMap: bucket allocation failed");
+    for (size_t i = 0; i < count; ++i) buckets[i] = nullptr;
+    return buckets;
+  }
+
+  void m_releaseStorage() noexcept {
+    if (!m_alloc || !m_alloc->canAlwaysFree()) return;
+
+    if (m_buckets) {
+      m_alloc->free(m_buckets);
+      m_buckets = nullptr;
+    }
+
+    for (size_t i = 0; i < m_slabs.len; ++i) {
+      auto slab = m_slabs.at(i);
+      if (slab.has_value()) {
+        m_alloc->free(static_cast<void*>(slab.value()));
+      }
+    }
+  }
+
+  [[nodiscard]] static constexpr size_t m_bucketIndex(size_t h, size_t buckets) noexcept {
+    return h & (buckets - 1);
+  }
+
+  [[nodiscard]] size_t m_hashKey(const K& key) const noexcept {
+    return m_mixHash(m_hash(key));
+  }
+
+  [[nodiscard]] static constexpr size_t m_nextPow2(size_t x) noexcept {
+    if (x <= 1) return 1;
+    return std::bit_ceil(x);
+  }
+
+  [[nodiscard]] static constexpr size_t m_mixHash(size_t h) noexcept {
     h ^= h >> 33;
     h *= 0xff51afd7ed558ccdULL;
     h ^= h >> 33;
@@ -539,42 +514,49 @@ private:
     return h;
   }
 
-  m_Node* m_allocNode(size_t h, const K& key, const V& value) noexcept {
-    if (!m_free) m_allocSlab();
-
-    m_Node* n = m_free;
-    m_free = m_free->next;
-    new (n) m_Node(h, key, value);
-    n->next = nullptr;
-    return n;
+  [[nodiscard]] bool m_needsRehash() const noexcept {
+    return bucket_amt > 0 && len > (bucket_amt * 3) / 4;
   }
 
-  m_Node* m_allocNode(size_t h, K&& key, V&& value) noexcept {
-    if (!m_free) m_allocSlab();
+  template <typename KK, typename VV>
+  V& m_insertOrAssign(KK&& key, VV&& value, bool overwrite) noexcept {
+    if (!m_buckets) {
+      bucket_amt = kDefaultBuckets;
+      m_buckets = m_allocBuckets(bucket_amt);
+    }
 
-    m_Node* n = m_free;
-    m_free = m_free->next;
-    new (n) m_Node(h, std::move(key), std::move(value));
-    n->next = nullptr;
-    return n;
+    if (m_needsRehash()) {
+      rehash(bucket_amt * 2);
+    }
+
+    const size_t h = m_hashKey(key);
+    const size_t idx = m_bucketIndex(h, bucket_amt);
+
+    m_Node* n = m_buckets[idx];
+    while (n) {
+      if (n->hash == h && m_eq(n->key, key)) {
+        if (overwrite) {
+          n->value = std::forward<VV>(value);
+        }
+        return n->value;
+      }
+      n = n->next;
+    }
+
+    m_Node* new_node = m_allocNode(h, std::forward<KK>(key), std::forward<VV>(value));
+    new_node->next = m_buckets[idx];
+    m_buckets[idx] = new_node;
+    ++len;
+    return new_node->value;
   }
 
-  m_Node* m_allocNode(size_t h, const K& key, V&& value) noexcept {
+  template <typename KK, typename VV>
+  m_Node* m_allocNode(size_t h, KK&& key, VV&& value) noexcept {
     if (!m_free) m_allocSlab();
 
     m_Node* n = m_free;
     m_free = m_free->next;
-    new (n) m_Node(h, key, std::move(value));
-    n->next = nullptr;
-    return n;
-  }
-
-  m_Node* m_allocNode(size_t h, K&& key, const V& value) noexcept {
-    if (!m_free) m_allocSlab();
-
-    m_Node* n = m_free;
-    m_free = m_free->next;
-    new (n) m_Node(h, std::move(key), value);
+    new (n) m_Node(h, std::forward<KK>(key), std::forward<VV>(value));
     n->next = nullptr;
     return n;
   }
@@ -588,21 +570,16 @@ private:
   void m_allocSlab() noexcept {
     const size_t node_size = sizeof(m_Node);
 
-    size_t nodes;
-    if (len < 128)
-      nodes = slab_size;
-    else
-      nodes = len / 4;
-
+    size_t nodes = (len < 128) ? slab_size : (len / 4);
     nodes = std::max(nodes, slab_size);
-    nodes = std::min(nodes, size_t(4096));
+    nodes = std::min(nodes, kMaxAutoSlabNodes);
 
-    // If backing allocator is Pool, cap by chunk capacity
     if (m_alloc->getType() == AllocType::Pool) {
       const size_t chunk = m_alloc->getChunkSize();
       const size_t max_nodes = chunk / node_size;
-      if (max_nodes == 0) panic("UnorderedMap::allocate_slab: Pool chunk too small for Node");
-
+      if (max_nodes == 0) {
+        panic("HashMap::m_allocSlab: Pool chunk too small for Node");
+      }
       nodes = std::min(nodes, max_nodes);
     }
 
@@ -610,7 +587,7 @@ private:
     slab_bytes = nodes * node_size;
 
     void* raw = m_alloc->allocate(slab_bytes, alignof(m_Node));
-    if (!raw) panic("UnorderedMap::allocate_slab: allocator failed");
+    if (!raw) panic("HashMap::m_allocSlab: allocator failed");
 
     m_slabs.pushBack(raw);
     cap += nodes;

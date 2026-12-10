@@ -6,7 +6,6 @@
 #include <utility>
 #include "../memory/unique_node_ptr.hpp"
 
-// 1. Mixin struct for user types to inherit from
 struct SListNode {
   SListNode* next = nullptr;
 };
@@ -14,7 +13,6 @@ struct SListNode {
 template <typename T>
 concept SListNodeType = std::derived_from<T, SListNode>;
 
-// 2. Zero-allocation intrusive singly-linked list
 template <SListNodeType T>
 class SList {
 public:
@@ -22,7 +20,6 @@ public:
   T* tail = nullptr;
   size_t count = 0;
 
-  // Lightweight forward iterator for range-based `for` loops
   struct Iterator {
     T* curr = nullptr;
 
@@ -128,8 +125,6 @@ public:
     std::printf("]\n");
   }
 
-  // --- Insertion ---
-
   void pushFront(T* node) noexcept {
     node->next = head;
     head = node;
@@ -148,7 +143,6 @@ public:
     ++count;
   }
 
-  // O(1) insert immediately after `pos`
   void insertAfter(T* pos, T* node) noexcept {
     if (!pos) {
       pushFront(node);
@@ -162,8 +156,6 @@ public:
     ++count;
   }
 
-  // --- Removal ---
-
   T* popFront() noexcept {
     if (!head) return nullptr;
     T* node = head;
@@ -174,7 +166,6 @@ public:
     return node;
   }
 
-  // O(1) unlink of the node immediately following `pos`
   T* eraseAfter(T* pos) noexcept {
     if (!pos || !pos->next) return nullptr;
     T* target = static_cast<T*>(pos->next);
@@ -187,7 +178,6 @@ public:
     return target;
   }
 
-  // O(n) unlink of an arbitrary node
   T* remove(T* target) noexcept {
     if (!target || !head) return nullptr;
     if (head == target) return popFront();
@@ -201,7 +191,6 @@ public:
     return eraseAfter(prev);
   }
 
-  // O(n) in-place reversal
   void reverse() noexcept {
     if (count <= 1) return;
     tail = head;

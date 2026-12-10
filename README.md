@@ -2,8 +2,8 @@
 
 ## Uses C++ 26
 
-### Aim is to provide a std library which improves compile times and allows for use of custom allocators
-# Cpp_Tools
+### Aim is to provide a std library which improves compile times and allows for use of custom allocator
+### The following libraries were translated from Odin's std library - Xar, free list, static handle map, dynamic handle map
 
 **Currently Contains:**
 
@@ -12,6 +12,7 @@
 - **Array** - Array<T, N>
 - **Fixed Dynamic Array** - Fixed_Vector\<T, N>
 - **Dynamic Array** - Vector\<T>
+- **Exponential Array** - Xar\<T, Shift>, FreelistArray\<T, Shift>
 - **FixedQueue** - FixedQueue\<T, N>
 - **Queue** - Queue\<T>
 - **Intrusive Queue** - IntrusiveQueue\<T>, AllocatedIntrusiveQueue\<T>
@@ -21,11 +22,12 @@
 - **FixedPriorityQueue** - FixedPriorityQueue\<T, N, Compare>
 - **Priority Queue** - PriorityQueue\<T, Compare>
 - **Intrusive Priority Queue** - IntrusivePriorityQueue\<T, Compare>, AllocatedIntrusivePriorityQueue\<T, Compare>
-- **Singly-Linked List** - SList\<T>, AllcocatedSList\<T>
-- **Doubly-Linked List** - DList\<T>, AllocatedList\<T>
+- **Singly-Linked List** - SList\<T>, AllocatedSList\<T>
+- **Doubly-Linked List** - DList\<T>, ALlocatedDList\<T>
 - **Circular List** - CList\<T>, AllocatedCList\<T>
 - **Hash Table** - Hash_Map\<K, V>
 - **Hash Set** - Hash_Set\<V> 
+- **Handle Maps** - Handle16, Handle32, Handle64, DynamicHandleMap\<T, Handle>, StaticHandleMap\<N, T, Handle>
 - **Dynamic String** - String
 - **Fixed Size String** - Str\<N>
 - **Pair** - Pair<T1, T2>

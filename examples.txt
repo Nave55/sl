@@ -1,12 +1,144 @@
-#include <cstdio>
-#include "containers/intrusive_clist.hpp"
-#include "containers/intrusive_dlist.hpp"
+#include "containers/array.hpp"
+#include "containers/fixed_queue.hpp"
+#include "containers/fixed_vector.hpp"
+#include "containers/free_list.hpp"
+#include "containers/handle_map.hpp"
+#include "containers/hash_map.hpp"
+#include "containers/hash_set.hpp"
 #include "containers/intrusive_queue.hpp"
-#include "containers/intrusive_slist.hpp"
+#include "containers/pair.hpp"
 #include "containers/queue.hpp"
+#include "containers/static_handle_map.hpp"
+#include "containers/str.hpp"
+#include "containers/string.hpp"
+#include "containers/tuple.hpp"
+#include "containers/vector.hpp"
+#include "containers/xar.hpp"
+#include "memory/allocators.hpp"
+#include "memory/memory_tracker.hpp"
+#include "memory/smart_pointers.hpp"
+#include "tools/cstring_tools.hpp"
+#include "tools/input.hpp"
+#include "tools/print.hpp"
+
+#define printf std::printf
+
+HeapAllocator heap_alloc;
+TrackingAllocator tracking_alloc;
+ArenaAllocator arena_alloc(1 * MB);
+PoolAllocator pool_alloc(1 * MB, 64);
+StackAllocator stack_alloc(1 * MB);
+MemoryTracker tracker;
+
 
 // ============================================================================
-// 1. Singly-Linked List (SList & AllocatedIntrusiveSList)
+// 1.                       Vector & FixedVector
+// ============================================================================
+
+FixedVector<int, 10> fvec({1, 2, 3, 4, 5});
+fvec.print(printDigit);
+
+{
+    TempArena tmp(arena_alloc);
+    Vector<int> vec({1, 2, 3, 4, 5}, 10, arena_alloc);
+    vec.mapIter([](auto& x) { x *= x; });
+    vec.print(printDigit);
+    auto prod = [](auto& init, auto i) { init *= i; };
+    auto val = vec.sum<int>().value();
+    auto p_val = vec.reduce<int>(prod).value();
+    printf("%d\n", val);
+    printf("%d\n", p_val);
+}
+
+// ============================================================================
+// 2.                               Array
+// ============================================================================
+
+constexpr Array<int, 5> array({11, 22, 33, 44, 55});
+array.print(printDigit);
+
+// ============================================================================
+// 3.                            String & Str
+// ============================================================================
+
+String str("Hello World!", tracking_alloc);
+auto [l, r] = str.findSubStr("World").value();
+printf("start: %zu end: %zu\n", l, r);
+
+
+constexpr Str<5> cstr("Hello");
+cstr.println();
+
+// ============================================================================
+// 4.                           HashSet & Hashmap
+// ============================================================================
+
+// Parameters: slab_size, slabs, bucket_amt, alloc.
+// Pre-allocates `slabs` slabs of `slab_size` nodes each up front, setting initial
+// capacity (cap = slab_size * slabs) so pool allocators get predictable block sizes.
+// When `len` exceeds `cap`, additional slabs are allocated automatically.
+
+const HashSet<int> set1({10, 30, 40}, 32, tracking_alloc);
+const HashSet<int> set2({15, 35, 40}, 32, tracking_alloc);
+auto const set3 = set1 & set2;
+set3.print(printDigit);
+
+HashMap<int, int> mp(32, 4, 64, tracking_alloc);
+mp.insert(1, 20);
+mp.insert(3, 29);
+mp.insert(4, 23);
+mp.print(printDigit, printDigit);
+printf("%d\n", mp.at(1).value());
+
+// ============================================================================
+// 5.                                 Tuple
+// ============================================================================
+
+constexpr Tuple<int, float> tup(211, 20.3f);
+printf("%d\n", tup.get<0>());
+
+
+// ============================================================================
+// 6.                             Intrusive Pointer
+// ============================================================================
+
+struct Foo : public RefCounted {
+  int* ptr;
+
+  Foo(int val)
+      : ptr{tracking_alloc.alloc(val)} {}
+
+  ~Foo() {
+    tracking_alloc.free(ptr);
+  }
+
+  void print() {
+    printf("Foo val = %d\n", *ptr);
+  }
+};
+
+// ============================================================================
+// 6.                             MemoryTracker
+// ============================================================================
+
+{
+    int* ptr = tracker.alloc(20);
+    *ptr = 20;
+    printf("%d\n", *ptr);
+    tracker.dealloc(ptr);
+}
+
+tracker.memReport();
+
+/*
+20
+Memory Usage:
+  Allocated: 4 bytes
+  Freed:     4 bytes
+*/
+
+// ============================================================================
+// 7. Singly-Linked List (SList & AllocatedIntrusiveSList)
 // ============================================================================
 
 struct Task : SListNode {
@@ -47,7 +179,7 @@ void slistExamples(MemoryAllocator& pool_alloc) {
 }
 
 // ============================================================================
-// 2. Doubly-Linked List (DList & AllocatedIntrusiveDList)
+// 8. Doubly-Linked List (DList & AllocatedIntrusiveDList)
 // ============================================================================
 
 struct Entity : DListNode {
@@ -94,7 +226,7 @@ void dlistExamples(MemoryAllocator& pool_alloc) {
 }
 
 // ============================================================================
-// 3. Circular Doubly-Linked List (CList & AllocatedIntrusiveCList)
+// 9. Circular Doubly-Linked List (CList & AllocatedIntrusiveCList)
 // ============================================================================
 
 struct Player : CListNode {
@@ -140,7 +272,7 @@ void clistExamples(MemoryAllocator& pool_alloc) {
 }
 
 // ============================================================================
-// 4. Ring-Buffer Queue & Intrusive Queue
+// 10. Ring-Buffer Queue & Intrusive Queue
 // ============================================================================
 
 struct Job : IntrusiveQueueNode {
@@ -166,4 +298,118 @@ void queueExamples(MemoryAllocator& tracking_alloc, MemoryAllocator& pool_alloc)
   if (auto current = jobs.popFront()) {
     std::printf("%d\n", current->id);
   }
+}
+
+// ============================================================================
+// 11. Exponential Array (Xar & FreelistArray)
+// ============================================================================
+
+struct Bullet {
+  float x = 0.0f;
+  float y = 0.0f;
+  float speed = 10.0f;
+};
+
+void xarExamples(MemoryAllocator& heap_alloc) {
+  // --- A. Pointer-Stable Xar ---
+  Xar<int, 4> numbers(heap_alloc);
+  int* first_ptr = numbers.push_back_and_get_ptr(42);
+
+  // Growing across new chunks never relocates existing chunks
+  for (int i = 0; i < 100; ++i) {
+    numbers.push_back(i);
+  }
+
+  std::printf("First: %d, Len: %zu, Cap: %zu\n", *first_ptr, numbers.len(), numbers.cap());
+
+  for (auto [val, idx] : numbers) {
+    if (idx < 3) {
+      std::printf("[%zu] = %d\n", idx, val);
+    }
+  }
+
+  numbers.unordered_remove(0);
+  if (auto popped = numbers.pop_safe()) {
+    std::printf("Popped: %d\n", *popped);
+  }
+
+  // --- B. Intrusive FreelistArray ---
+  FreelistArray<Bullet, 4> bullets(heap_alloc);
+  [[maybe_unused]] auto [b0, idx0] = bullets.push_with_index({.x = 0.0f, .y = 0.0f});
+  [[maybe_unused]] auto [b1, idx1] = bullets.push_with_index({.x = 5.0f, .y = 1.0f});
+
+  // Release slot 0 back to the intrusive freelist and reuse it
+  bullets.release(idx0);
+  [[maybe_unused]] auto [b2, reused_idx] = bullets.push_with_index({.x = 9.0f, .y = 9.0f});
+  std::printf("Reused slot: %zu\n", reused_idx);  // 0
+
+  // Iterates only active elements, skipping freed slots
+  for (auto [bullet, idx] : bullets) {
+    bullet.x += bullet.speed;
+    std::printf("Bullet [%zu] x=%.1f\n", idx, bullet.x);
+  }
+
+  Bullet removed = bullets.pop(idx1);
+  std::printf("Popped bullet speed: %.1f\n", removed.speed);
+}
+
+// ============================================================================
+// 12. Generational Handle Maps (DynamicHandleMap & StaticHandleMap)
+// ============================================================================
+
+struct Enemy {
+  int hp = 100;
+  float x = 0.0f;
+  Handle32 handle{};
+};
+
+struct Particle {
+  float x = 0.0f;
+  float y = 0.0f;
+  Handle16 handle{};
+};
+
+void handleMapExamples(MemoryAllocator& heap_alloc) {
+  // --- A. Allocator-Backed DynamicHandleMap ---
+  DynamicHandleMap<Enemy, Handle32> enemies{heap_alloc};
+
+  Handle32 goblin = enemies.add({.hp = 50, .x = 12.0f});
+  [[maybe_unused]] Handle32 dragon = enemies.emplace(500, 90.0f);
+
+  if (Enemy* e = enemies.get(goblin)) {
+    e->hp -= 20;
+  }
+
+  // Removing recycles the slot and increments generation; old handles stay invalid
+  enemies.remove(goblin);
+  Handle32 skeleton = enemies.add({.hp = 30, .x = 4.0f});
+  std::printf("Goblin valid: %d | Skeleton valid: %d\n", enemies.is_valid(goblin),
+              enemies.is_valid(skeleton));
+
+  for (auto [enemy, handle] : enemies) {
+    std::printf("Enemy [%u:%u] hp=%d\n", handle.idx, handle.gen, enemy.hp);
+  }
+
+  // --- B. Stack-Allocated StaticHandleMap ---
+  // Holds up to 31 active items (N - 1 due to index 0 sentinel)
+  StaticHandleMap<32, Particle, Handle16> particles;
+
+  auto p1 = particles.add({.x = 1.0f, .y = 2.0f});
+  [[maybe_unused]] auto p2 = particles.add({.x = 3.0f, .y = 4.0f});
+
+  if (p1) {
+    if (Particle* ptr = get(particles, *p1)) {
+      ptr->y += 5.0f;
+    }
+    remove(particles, *p1);
+  }
+
+  std::printf("Active particles: %zu / %zu\n", len(particles), cap(particles));
+
+  for (auto [particle, handle] : particles) {
+    particle.y -= 9.8f;
+    std::printf("Particle [%u:%u] y=%.1f\n", handle.idx, handle.gen, particle.y);
+  }
+
+  clear(particles);
 }

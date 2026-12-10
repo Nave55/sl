@@ -1,0 +1,8 @@
+BasedOnStyle: Google
+IndentWidth: 2
+AccessModifierOffset: -2
+ColumnLimit: 100
+BreakConstructorInitializers: BeforeColon
+AllowShortFunctionsOnASingleLine: Empty
+PackConstructorInitializers: Never
+IncludeBlocks: Merge
