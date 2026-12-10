@@ -1,0 +1,169 @@
+#include <cstdio>
+#include "containers/intrusive_clist.hpp"
+#include "containers/intrusive_dlist.hpp"
+#include "containers/intrusive_queue.hpp"
+#include "containers/intrusive_slist.hpp"
+#include "containers/queue.hpp"
+
+// ============================================================================
+// 1. Singly-Linked List (SList & AllocatedIntrusiveSList)
+// ============================================================================
+
+struct Task : SListNode {
+  int id;
+  explicit Task(int id) : id{id} {}
+};
+
+void slistExamples(MemoryAllocator& pool_alloc) {
+  // --- A. Stack / Non-Owning SList ---
+  Task t1{1}, t2{2}, t3{3};
+  SList<Task> stack_list;
+  stack_list.pushBack(&t1);
+  stack_list.pushBack(&t3);
+  stack_list.insertAfter(&t1, &t2);  // [1, 2, 3]
+
+  stack_list.reverse();  // [3, 2, 1]
+  for (const Task& t : stack_list) {
+    std::printf("%d ", t.id);
+  }
+  std::printf("\n");
+
+  // Unlink before stack nodes go out of scope
+  while (!stack_list.empty()) {
+    stack_list.popFront();
+  }
+
+  // --- B. Allocator-Owned SList ---
+  AllocatedIntrusiveSList<Task> alloc_list{pool_alloc};
+  Task* n1 = alloc_list.emplaceBack(10);
+  alloc_list.emplaceFront(5);
+  alloc_list.emplaceAfter(n1, 20);  // [5, 10, 20]
+
+  // Pop returns UniqueNodePtr<Task>, freeing automatically when `popped` leaves scope
+  if (auto popped = alloc_list.popFront()) {
+    std::printf("Popped: %d\n", popped->id);  // 5
+  }
+  // Remaining nodes (10, 20) are automatically destroyed and freed when `alloc_list` destructs
+}
+
+// ============================================================================
+// 2. Doubly-Linked List (DList & AllocatedIntrusiveDList)
+// ============================================================================
+
+struct Entity : DListNode {
+  int id;
+  explicit Entity(int id) : id{id} {}
+};
+
+void dlistExamples(MemoryAllocator& pool_alloc) {
+  // --- A. Stack / Non-Owning DList ---
+  Entity e1{1}, e2{2}, e3{3};
+  DList<Entity> stack_dlist;
+  stack_dlist.pushBack(&e2);
+  stack_dlist.insertBefore(&e2, &e1);
+  stack_dlist.insertAfter(&e2, &e3);  // [1, 2, 3]
+
+  // Walk backward using reverse iterators
+  for (auto it = stack_dlist.rbegin(); it != stack_dlist.rend(); ++it) {
+    std::printf("%d ", it->id);  // 3 2 1
+  }
+  std::printf("\n");
+
+  // O(1) arbitrary unlink without searching
+  stack_dlist.remove(&e2);  // [1, 3]
+
+  while (!stack_dlist.empty()) {
+    stack_dlist.popFront();
+  }
+
+  // --- B. Allocator-Owned DList ---
+  AllocatedIntrusiveDList<Entity> alloc_dlist{pool_alloc};
+  Entity* a = alloc_dlist.emplaceBack(100);
+  Entity* b = alloc_dlist.emplaceBack(200);
+  alloc_dlist.emplaceBefore(b, 150);  // [100, 150, 200]
+
+  // O(1) arbitrary removal returning RAII UniqueNodePtr<Entity>
+  if (auto removed = alloc_dlist.remove(a)) {
+    std::printf("Removed: %d\n", removed->id);  // 100
+  }
+
+  // Pop from back
+  if (auto tail = alloc_dlist.popBack()) {
+    std::printf("Popped back: %d\n", tail->id);  // 200
+  }
+}
+
+// ============================================================================
+// 3. Circular Doubly-Linked List (CList & AllocatedIntrusiveCList)
+// ============================================================================
+
+struct Player : CListNode {
+  int id;
+  explicit Player(int id) : id{id} {}
+};
+
+void clistExamples(MemoryAllocator& pool_alloc) {
+  // --- A. Stack / Non-Owning CList ---
+  Player p1{1}, p2{2}, p3{3};
+  CList<Player> stack_clist;
+  stack_clist.pushBack(&p1);
+  stack_clist.pushBack(&p2);
+  stack_clist.pushBack(&p3);  // [1, 2, 3] (circular)
+
+  // O(1) round-robin cursor rotation
+  std::printf("Turn: %d\n", stack_clist.front()->id);  // 1
+  stack_clist.rotateForward();
+  std::printf("Turn: %d\n", stack_clist.front()->id);  // 2
+  stack_clist.rotateBackward();
+  std::printf("Turn: %d\n", stack_clist.front()->id);  // 1
+
+  // Range-based for loop visits each element once and terminates cleanly
+  for (const Player& p : stack_clist) {
+    std::printf("%d ", p.id);
+  }
+  std::printf("\n");
+
+  while (!stack_clist.empty()) {
+    stack_clist.popFront();
+  }
+
+  // --- B. Allocator-Owned CList ---
+  AllocatedIntrusiveCList<Player> alloc_clist{pool_alloc};
+  Player* x = alloc_clist.emplaceBack(10);
+  alloc_clist.emplaceBack(20);
+  alloc_clist.emplaceAfter(x, 15);  // [10, 15, 20]
+
+  alloc_clist.rotateForward();  // Head is now 15
+  if (auto active = alloc_clist.popFront()) {
+    std::printf("Eliminated: %d\n", active->id);  // 15; head advances to 20
+  }
+}
+
+// ============================================================================
+// 4. Ring-Buffer Queue & Intrusive Queue
+// ============================================================================
+
+struct Job : IntrusiveQueueNode {
+  int id;
+  explicit Job(int id) : id{id} {}
+};
+
+void queueExamples(MemoryAllocator& tracking_alloc, MemoryAllocator& pool_alloc) {
+  // --- A. Ring-Buffer Queue ---
+  Queue<int> q(2, tracking_alloc);
+  q.pushBack(20);
+  q.pushBack(30);
+  q.pushBack(40);
+  q.pop();
+  std::printf("%d\n", q.peek());
+  std::printf("%d\n", q.back());
+
+  // --- B. Allocator-Owned Intrusive Queue ---
+  AllocatedIntrusiveQueue<Job> jobs{pool_alloc};
+  jobs.emplaceBack(101);
+  jobs.emplaceBack(102);
+
+  if (auto current = jobs.popFront()) {
+    std::printf("%d\n", current->id);
+  }
+}
