@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <bit>
+#include <cstdio>
+#include <optional>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -125,11 +128,10 @@ public:
     other.len = 0;
     other.cap = 0;
     other.slab_bytes = 0;
-    other.slab_size = 0;
     other.bucket_amt = 0;
     other.m_free = nullptr;
-    other.m_alloc = nullptr;
-    other.m_buckets = nullptr;
+    other.m_buckets = nullptr;  // keeps m_alloc so the moved-from object is reusable
+    other.slab_size = kDefaultSlabNodes;
   }
 
   HashMap& operator=(HashMap&& other) noexcept {
@@ -153,11 +155,10 @@ public:
     other.len = 0;
     other.cap = 0;
     other.slab_bytes = 0;
-    other.slab_size = 0;
     other.bucket_amt = 0;
     other.m_free = nullptr;
-    other.m_alloc = nullptr;
     other.m_buckets = nullptr;
+    other.slab_size = kDefaultSlabNodes;
 
     return *this;
   }
@@ -285,7 +286,7 @@ public:
     if (target == bucket_amt && m_buckets) return;
 
     m_Node** new_buckets = m_allocBuckets(target);
-    for (size_t i = 0; i < bucket_amt; ++i) {
+    for (size_t i = 0; m_buckets && i < bucket_amt; ++i) {
       m_Node* n = m_buckets[i];
       while (n) {
         m_Node* next = n->next;
@@ -462,11 +463,7 @@ public:
   }
 
 private:
-  void m_validateNodeLayout() const noexcept {
-    if (sizeof(m_Node) % alignof(m_Node) != 0) {
-      panic("HashMap: Node size must be multiple of alignment");
-    }
-  }
+  void m_validateNodeLayout() const noexcept {}
 
   m_Node** m_allocBuckets(size_t count) const noexcept {
     m_Node** buckets =
@@ -490,6 +487,9 @@ private:
         m_alloc->free(static_cast<void*>(slab.value()));
       }
     }
+    m_slabs.clear();
+    m_free = nullptr;
+    cap = 0;
   }
 
   [[nodiscard]] static constexpr size_t m_bucketIndex(size_t h, size_t buckets) noexcept {
@@ -593,7 +593,7 @@ private:
     cap += nodes;
 
     m_Node* base = static_cast<m_Node*>(raw);
-    for (size_t i = 0; i < slab_size; ++i) {
+    for (size_t i = 0; i < nodes; ++i) {
       base[i].next = m_free;
       m_free = &base[i];
     }

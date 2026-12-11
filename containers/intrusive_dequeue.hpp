@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <type_traits>
 #include <utility>
+#include "../memory/heap_allocator.hpp"
 #include "../memory/unique_node_ptr.hpp"
 
 template <typename T>
@@ -180,6 +181,17 @@ public:
     return UniqueNodePtr<T>{node, alloc};
   }
 
+  // Range-for support: for (T& node : deque)
+  struct Iterator {
+    T* node;
+    T& operator*() const noexcept { return *node; }
+    T* operator->() const noexcept { return node; }
+    Iterator& operator++() noexcept { node = node->next; return *this; }
+    bool operator==(const Iterator&) const noexcept = default;
+  };
+  Iterator begin() const noexcept { return {head}; }
+  Iterator end() const noexcept { return {nullptr}; }
+
   T* front() noexcept {
     return head;
   }
@@ -197,11 +209,6 @@ public:
 private:
   template <typename... Args>
   T* m_createNode(Args&&... args) noexcept {
-    if (sizeof(T) > alloc->getChunkSize()) {
-      panic("Node size does not fit in a pool chunk");
-    }
-    void* mem = alloc->allocate(sizeof(T), alignof(T));
-    if (!mem) panic("Allocator failed to allocate node");
-    return new (mem) T(std::forward<Args>(args)...);
+    return createNode<T>(*alloc, std::forward<Args>(args)...);
   }
 };

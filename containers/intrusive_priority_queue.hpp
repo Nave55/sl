@@ -5,6 +5,7 @@
 #include <functional>
 #include <type_traits>
 #include <utility>
+#include "../memory/heap_allocator.hpp"
 #include "../memory/unique_node_ptr.hpp"
 
 template <typename T>
@@ -203,26 +204,30 @@ private:
     node->next = nullptr;
   }
 
+  // Iterative (pairing heaps can get very deep; recursion could overflow the
+  // stack). Uses each node's `prev` field as an explicit stack link.
   void m_destroySubtree(T* node) noexcept {
-    while (node) {
-      T* child = node->child;
-      T* next = node->next;
-      node->~T();
-      if (alloc->canAlwaysFree()) {
-        alloc->free(node);
+    if (!node) return;
+    node->prev = nullptr;
+    T* stack = node;
+    while (stack) {
+      T* n = stack;
+      stack = n->prev;
+      if (n->child) {
+        n->child->prev = stack;
+        stack = n->child;
       }
-      if (child) m_destroySubtree(child);
-      node = next;
+      if (n->next) {
+        n->next->prev = stack;
+        stack = n->next;
+      }
+      n->~T();
+      if (alloc->canAlwaysFree()) alloc->free(n);
     }
   }
 
   template <typename... Args>
   T* m_createNode(Args&&... args) noexcept {
-    if (sizeof(T) > alloc->getChunkSize()) {
-      panic("Node size does not fit in a pool chunk");
-    }
-    void* mem = alloc->allocate(sizeof(T), alignof(T));
-    if (!mem) panic("Allocator failed to allocate node");
-    return new (mem) T(std::forward<Args>(args)...);
+    return createNode<T>(*alloc, std::forward<Args>(args)...);
   }
 };

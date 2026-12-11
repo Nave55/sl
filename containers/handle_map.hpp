@@ -24,6 +24,7 @@ freely, subject to the following restrictions:
 
 #pragma once
 
+#include <limits>
 #include "handle.hpp"
 #include "xar.hpp"
 
@@ -56,6 +57,11 @@ public:
 
     if (items.len() == 0) {
       items.emplace_back();
+    }
+
+    // e.g. Handle16 has a u8 index: item 256 would silently alias index 0.
+    if (items.len() > static_cast<size_t>(std::numeric_limits<IndexType>::max())) {
+      return HandleType{};  // invalid handle (idx == 0): map is full
     }
 
     T* ptr = items.push_back_and_get_ptr(std::forward<U>(item));

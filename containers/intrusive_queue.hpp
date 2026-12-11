@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <utility>
+#include "../memory/heap_allocator.hpp"
 #include "../memory/unique_node_ptr.hpp"
 
 struct IntrusiveQueueNode {
@@ -33,6 +34,7 @@ public:
     other.count = 0;
   }
 
+  // Non-owning: any nodes already in this queue are simply dropped (not freed).
   IntrusiveQueue& operator=(IntrusiveQueue&& other) noexcept {
     if (this == &other) return *this;
     head = other.head;

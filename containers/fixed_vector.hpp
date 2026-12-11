@@ -1,7 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
+#include <initializer_list>
+#include <type_traits>
+#include <utility>
 #include <optional>
 #include <span>
 #include "../tools/concepts.hpp"
@@ -61,6 +65,7 @@ struct FixedVector {
   ~FixedVector() noexcept = default;
 
   bool operator==(const FixedVector<T, N>& other) const {
+    if (len != other.len) return false;  // used to compare only this->len elements
     for (size_t i = 0; i < len; ++i) {
       if (!(arr[i] == other.arr[i])) return false;
     }
@@ -156,12 +161,17 @@ struct FixedVector {
     std::printf("%zu\n", N);
   }
 
+  // arr + len, not &arr[len]: subscripting one-past-the-end is UB when len == N.
   T* end() noexcept {
-    return &arr[len];
+    return arr + len;
   }
 
   const T* end() const noexcept {
-    return &arr[len];
+    return arr + len;
+  }
+
+  constexpr bool full() const noexcept {
+    return len == N;
   }
 
   T first() const noexcept {
@@ -197,7 +207,7 @@ struct FixedVector {
     std::sort(begin(), end(), fn);
   }
 
-  std::optional<int> linearSearch(T x) const noexcept {
+  std::optional<size_t> linearSearch(const T& x) const noexcept {
     for (size_t i = 0; i < len; i++) {
       if (arr[i] == x) return i;
     }
@@ -205,44 +215,30 @@ struct FixedVector {
     return std::nullopt;
   }
 
-  std::optional<int> binarySearch(T x) const noexcept {
-    int high = len - 1;
-    int low = 0;
-
-    while (low <= high) {
-      int mid = low + ((high - low) / 2);
-      if (arr[mid] == x)
-        return mid;
-      else if (arr[mid] > x)
-        high = mid - 1;
-      else
-        low = mid + 1;
-    }
-
-    return std::nullopt;
+  std::optional<size_t> binarySearch(const T& x) const noexcept {
+    return binarySearch(x, [](const T& a, const T& b) { return a < b; });
   }
 
+  // Searches [0, len). The old version searched [0, N), i.e. including
+  // uninitialized/stale slots past the end, and missed real elements.
   template <typename Compare>
-  std::optional<int> binarySearch(const T& x, Compare cmp) const noexcept {
-    int low = 0;
-    int high = static_cast<int>(N) - 1;
-
-    while (low <= high) {
-      int mid = low + ((high - low) / 2);
+  std::optional<size_t> binarySearch(const T& x, Compare cmp) const noexcept {
+    size_t low = 0, high = len;
+    while (low < high) {
+      size_t mid = low + (high - low) / 2;
       if (cmp(arr[mid], x)) {
         low = mid + 1;
       } else if (cmp(x, arr[mid])) {
-        high = mid - 1;
+        high = mid;
       } else {
         return mid;
       }
     }
-
     return std::nullopt;
   }
 
-  int countValues(T x) const noexcept {
-    int ttl = 0;
+  size_t countValues(const T& x) const noexcept {
+    size_t ttl = 0;
     for (size_t i = 0; i < len; i++) {
       if (arr[i] == x) ttl++;
     }
@@ -250,37 +246,52 @@ struct FixedVector {
     return ttl;
   }
 
-  void extend(size_t new_size, T val = T()) noexcept {
+  void extend(size_t new_size, const T& val = T()) noexcept {
     size_t min_size = std::min(N, new_size);
     for (size_t i = len; i < min_size; ++i) arr[i] = val;
     len = min_size;
   }
 
-  void reserve(size_t new_size) noexcept {
+  // Set the length (clamped to N). New slots keep whatever they held.
+  void resize(size_t new_size) noexcept {
     len = std::min(N, new_size);
   }
 
-  template <typename S>
-    requires std::is_same_v<std::remove_cvref_t<S>, T>
-  void pushBack(S&& val) noexcept {
-    if (len < N) arr[len++] = std::forward<S>(val);
+  // This never reserved anything; it changed len. Kept for compatibility.
+  [[deprecated("FixedVector::reserve sets the length; use resize()")]]
+  void reserve(size_t new_size) noexcept {
+    resize(new_size);
   }
 
+  // Return false when full (was silently dropped).
+  template <typename S>
+    requires std::is_same_v<std::remove_cvref_t<S>, T>
+  bool pushBack(S&& val) noexcept {
+    if (len >= N) return false;
+    arr[len++] = std::forward<S>(val);
+    return true;
+  }
+
+  // The slot already holds a live T, so assign rather than placement-new over
+  // it (which leaked the old object's resources). Accepts any ctor args now.
   template <typename... Args>
-    requires(sizeof...(Args) == 1 && std::is_same_v<T, std::remove_cvref_t<Args>...>)
-  void emplaceBack(Args&&... args) noexcept {
-    if (len < N) new (&arr[len++]) T(std::forward<Args>(args)...);
+    requires std::constructible_from<T, Args&&...>
+  bool emplaceBack(Args&&... args) noexcept {
+    if (len >= N) return false;
+    arr[len++] = T(std::forward<Args>(args)...);
+    return true;
   }
 
   template <typename S>
     requires std::is_same_v<std::remove_cvref_t<S>, T>
-  void insert(S&& val, size_t ind) noexcept {
-    if (len >= N) return;
+  bool insert(S&& val, size_t ind) noexcept {
+    if (len >= N) return false;
     if (ind > len) ind = len;
     for (size_t i = len; i > ind; --i) arr[i] = std::move(arr[i - 1]);
 
     arr[ind] = std::forward<S>(val);
     ++len;
+    return true;
   }
 
   void pop() noexcept {
@@ -303,18 +314,24 @@ struct FixedVector {
 
   void unorderedRemove(size_t ind) noexcept {
     if (ind >= len) return;
-    arr[ind] = std::move(arr[--len]);
+    --len;
+    if (ind != len) arr[ind] = std::move(arr[len]);  // avoid self-move-assign
   }
 
-  void deleteVal(T val) noexcept {
-    if (len == 0) return;
-    for (int i = len - 1; i >= 0; --i)
-      if (arr[i] == val) orderedRemove(i);
+  // O(n) single pass (was O(n^2)).
+  void deleteVal(const T& val) noexcept {
+    size_t w = 0;
+    for (size_t r = 0; r < len; ++r) {
+      if (!(arr[r] == val)) {
+        if (w != r) arr[w] = std::move(arr[r]);
+        ++w;
+      }
+    }
+    len = w;
   }
 
-  void deleteValUnordered(T val) noexcept {
-    if (len == 0) return;
-    for (int i = len - 1; i >= 0; --i)
+  void deleteValUnordered(const T& val) noexcept {
+    for (size_t i = len; i-- > 0;)
       if (arr[i] == val) unorderedRemove(i);
   }
 
@@ -404,7 +421,7 @@ struct FixedVector {
   template <typename Rtype, typename Fn>
   std::optional<Rtype> reduce(size_t start, size_t end, Fn fn) const noexcept {
     if (len == 0 || start >= end || end > len) return std::nullopt;
-    Rtype ttl = static_cast<Rtype>(arr[0]);
+    Rtype ttl = static_cast<Rtype>(arr[start]);  // was arr[0]
     for (size_t i = start + 1; i < end; ++i) fn(ttl, static_cast<Rtype>(arr[i]));
     return ttl;
   }

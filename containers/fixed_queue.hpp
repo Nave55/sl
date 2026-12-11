@@ -18,7 +18,7 @@ public:
   size_t count = 0;
 
 public:
-  explicit FixedQueue() noexcept = default;
+  FixedQueue() noexcept = default;
 
   FixedQueue(const FixedQueue& other) noexcept
       : head(0),

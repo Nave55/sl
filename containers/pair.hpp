@@ -8,7 +8,7 @@ struct Pair {
   T x;
   S y;
 
-  bool operator==(const Pair& other) const {
+  constexpr bool operator==(const Pair& other) const {
     return x == other.x && y == other.y;
   }
 
@@ -16,8 +16,12 @@ struct Pair {
   constexpr void print(PrintFn printFn, PrintFn2 printFn2) const noexcept {
     std::printf("[");
     printFn(x);
-    printf(", ");
+    std::printf(", ");
     printFn2(y);
-    printf("]\n");
+    std::printf("]\n");
   }
 };
+
+// Pair p{1, 2.0f};  -> Pair<int, float>
+template <typename T, typename S>
+Pair(T, S) -> Pair<T, S>;

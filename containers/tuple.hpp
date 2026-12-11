@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <type_traits>
+#include <tuple>
 #include <utility>
 
 template <size_t I, typename T>
@@ -80,4 +81,31 @@ struct Tuple : TupleImpl<std::index_sequence_for<Ts...>, Ts...> {
     static_assert(I < sizeof...(Ts));
     return std::move(static_cast<const Leaf_t<I>&>(*this).value);
   }
+};
+
+// Deduction guide: Tuple t(1, 2.0f);  -> Tuple<int, float>
+template <typename... Us>
+Tuple(Us...) -> Tuple<Us...>;
+
+// Free get + tuple protocol, so structured bindings work:
+//   auto [a, b] = Tuple<int, float>(1, 2.0f);
+template <size_t I, typename... Ts>
+constexpr decltype(auto) get(Tuple<Ts...>& t) noexcept {
+  return t.template get<I>();
+}
+template <size_t I, typename... Ts>
+constexpr decltype(auto) get(const Tuple<Ts...>& t) noexcept {
+  return t.template get<I>();
+}
+template <size_t I, typename... Ts>
+constexpr decltype(auto) get(Tuple<Ts...>&& t) noexcept {
+  return std::move(t).template get<I>();
+}
+
+template <typename... Ts>
+struct std::tuple_size<Tuple<Ts...>> : std::integral_constant<size_t, sizeof...(Ts)> {};
+
+template <size_t I, typename... Ts>
+struct std::tuple_element<I, Tuple<Ts...>> {
+  using type = typename NthType<I, Ts...>::Type;
 };

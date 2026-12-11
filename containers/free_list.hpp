@@ -24,6 +24,8 @@ freely, subject to the following restrictions:
 
 #pragma once
 
+#include <cstring>
+#include <memory>
 #include "xar.hpp"
 
 template <typename T, size_t Shift = 4>
@@ -32,6 +34,7 @@ class FreelistArray {
 public:
   explicit FreelistArray(MemoryAllocator& alloc = heap_alloc) noexcept
       : m_array(alloc),
+        m_freed(alloc),
         m_freelist(nullptr) {}
 
   ~FreelistArray() noexcept {
@@ -43,13 +46,17 @@ public:
 
   FreelistArray(FreelistArray&& other) noexcept
       : m_array(std::move(other.m_array)),
-        m_freelist(std::exchange(other.m_freelist, nullptr)) {}
+        m_freed(std::move(other.m_freed)),
+        m_freelist(std::exchange(other.m_freelist, nullptr)),
+        m_free_count(std::exchange(other.m_free_count, 0)) {}
 
   FreelistArray& operator=(FreelistArray&& other) noexcept {
     if (this != &other) {
       clear();
       m_array = std::move(other.m_array);
+      m_freed = std::move(other.m_freed);
       m_freelist = std::exchange(other.m_freelist, nullptr);
+      m_free_count = std::exchange(other.m_free_count, 0);
     }
     return *this;
   }
@@ -62,8 +69,12 @@ public:
         }
       }
     }
-    m_array.clear();
+    // Elements are already destroyed (and freed slots hold free-list links,
+    // not live objects), so Xar::clear() would destroy them a second time.
+    m_array.discard();
+    m_freed.clear();
     m_freelist = nullptr;
+    m_free_count = 0;
   }
 
   template <typename U = T>
@@ -76,18 +87,21 @@ public:
 
       m_freelist = read_next_free(slot);
       std::construct_at(slot, std::forward<U>(value));
+      m_freed[idx] = 0;
+      --m_free_count;
       return {slot, idx};
     }
 
     size_t idx = m_array.len();
     T* ptr = m_array.push_back_and_get_ptr(std::forward<U>(value));
+    m_freed.push_back(uint8_t{0});
     return {ptr, idx};
   }
 
   template <typename U = T>
     requires std::constructible_from<T, U&&>
   [[nodiscard]] T* push(U&& value) noexcept {
-    return push_with_index(std::forward<U>(value)).first;
+    return push_with_index(std::forward<U>(value)).x;
   }
 
   template <typename... Args>
@@ -100,18 +114,21 @@ public:
 
       m_freelist = read_next_free(slot);
       std::construct_at(slot, std::forward<Args>(args)...);
+      m_freed[idx] = 0;
+      --m_free_count;
       return {slot, idx};
     }
 
     size_t idx = m_array.len();
     T* ptr = m_array.emplace_back_and_get_ptr(std::forward<Args>(args)...);
+    m_freed.push_back(uint8_t{0});
     return {ptr, idx};
   }
 
   template <typename... Args>
     requires std::constructible_from<T, Args&&...>
   [[nodiscard]] T* emplace(Args&&... args) noexcept {
-    return emplace_with_index(std::forward<Args>(args)...).first;
+    return emplace_with_index(std::forward<Args>(args)...).x;
   }
 
   [[nodiscard]] T pop(size_t index) noexcept {
@@ -122,6 +139,8 @@ public:
 
     write_next_free(item, m_freelist);
     m_freelist = item;
+    m_freed[index] = 1;
+    ++m_free_count;
     return result;
   }
 
@@ -132,6 +151,8 @@ public:
 
     write_next_free(item, m_freelist);
     m_freelist = item;
+    m_freed[index] = 1;
+    ++m_free_count;
   }
 
   [[nodiscard]] Pair<size_t, bool> linear_search(const T* ptr) const noexcept {
@@ -177,8 +198,12 @@ public:
     return &m_array[index];
   }
 
+  // Number of slots (live + freed). Use alive() for live elements.
   [[nodiscard]] size_t len() const noexcept {
     return m_array.len();
+  }
+  [[nodiscard]] size_t alive() const noexcept {
+    return m_array.len() - m_free_count;
   }
   [[nodiscard]] size_t size() const noexcept {
     return m_array.len();
@@ -187,19 +212,12 @@ public:
     return m_array.cap();
   }
   [[nodiscard]] bool empty() const noexcept {
-    return m_array.empty();
+    return alive() == 0;
   }
 
+  // O(1) (was a walk of the whole free list, making iteration O(n * freed)).
   [[nodiscard]] bool is_freed(size_t index) const noexcept {
-    const T* ptr = &m_array[index];
-    const T* current = m_freelist;
-    while (current != nullptr) {
-      if (current == ptr) {
-        return true;
-      }
-      current = read_next_free(current);
-    }
-    return false;
+    return m_free_count != 0 && m_freed[index] != 0;
   }
 
   template <bool IsConst>
@@ -264,5 +282,7 @@ private:
   }
 
   Xar<T, Shift> m_array;
+  Xar<uint8_t, Shift> m_freed;  // 1 = slot is on the free list
   T* m_freelist;
+  size_t m_free_count = 0;
 };

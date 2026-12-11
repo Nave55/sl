@@ -33,7 +33,7 @@ freely, subject to the following restrictions:
 #include <type_traits>
 #include <utility>
 #include "../containers/pair.hpp"
-#include "../memory/allocators.hpp"
+#include "../memory/heap_allocator.hpp"
 
 template <typename T, size_t Shift = 4>
   requires(Shift > 0 && Shift <= (sizeof(size_t) * 8) / 2)
@@ -126,7 +126,8 @@ public:
   [[nodiscard]] constexpr size_t cap() const noexcept {
     for (size_t i = NUM_CHUNKS; i-- > 0;) {
       if (chunks[i] != nullptr) {
-        return size_t{1} << (Shift + (i > 0 ? i : 1));
+        // chunk 0 alone holds 1<<Shift; chunks 0..i (i>=1) hold 1<<(Shift+i) total.
+        return size_t{1} << (Shift + i);
       }
     }
     return 0;
@@ -139,6 +140,12 @@ public:
         std::destroy_at(&chunks[c_idx][e_idx]);
       }
     }
+    count = 0;
+  }
+
+  // Forget all elements WITHOUT running destructors (for owners that have
+  // already destroyed them, e.g. FreelistArray). Keeps the chunks.
+  void discard() noexcept {
     count = 0;
   }
 
@@ -181,7 +188,9 @@ public:
   T* emplace_back_and_get_ptr(Args&&... args) noexcept {
     auto [c_idx, e_idx, c_cap] = meta_get(count);
     if (chunks[c_idx] == nullptr) {
+      if (c_cap * sizeof(T) > alloc->getChunkSize()) panic("Xar: chunk does not fit in allocator");
       void* mem = alloc->allocate(c_cap * sizeof(T), alignof(T));
+      if (!mem) panic("Xar: allocation failed");
       chunks[c_idx] = static_cast<T*>(mem);
     }
     T* slot = &chunks[c_idx][e_idx];

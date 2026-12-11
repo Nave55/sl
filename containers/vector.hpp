@@ -1,9 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <initializer_list>
+#include <memory>
 #include <optional>
 #include <span>
-#include "../memory/allocators.hpp"
+#include <type_traits>
+#include <utility>
+#include "../memory/heap_allocator.hpp"
 #include "../tools/concepts.hpp"
 
 template <typename T>
@@ -18,116 +22,76 @@ public:
 
 public:
   explicit Vector(MemoryAllocator& alloc = heap_alloc) noexcept
-      : m_alloc{&alloc},
-        len{0},
-        cap{8},
-        ptr{static_cast<T*>(m_alloc->allocate(sizeof(T) * 8, alignof(T)))} {
-    if (sizeof(T) * cap > m_alloc->getChunkSize()) {
-      panic("Initial Vec capacity does not fit in a pool chunk");
-    }
-  }
+      : Vector(size_t{8}, alloc) {}
 
   explicit Vector(size_t cap, MemoryAllocator& alloc = heap_alloc) noexcept
       : m_alloc{&alloc},
         len{0},
         cap{cap},
-        ptr{static_cast<T*>(m_alloc->allocate(sizeof(T) * cap, alignof(T)))} {
-    if (sizeof(T) * cap > m_alloc->getChunkSize())
-      panic("Initial Vec capacity does not fit in a pool chunk");
-  }
+        ptr{m_allocate(cap)} {}
 
   explicit Vector(size_t sz, size_t cap, MemoryAllocator& alloc = heap_alloc) noexcept
       : m_alloc{&alloc},
-        len{sz},
-        cap{cap},
-        ptr{static_cast<T*>(m_alloc->allocate(sizeof(T) * cap, alignof(T)))} {
-    if (sizeof(T) * cap > m_alloc->getChunkSize())
-      panic("Initial Vec capacity does not fit in a pool chunk");
-
-    for (size_t i = 0; i < sz; ++i) new (&ptr[i]) T();
+        len{0},
+        cap{std::max(sz, cap)},
+        ptr{m_allocate(std::max(sz, cap))} {
+    for (; len < sz; ++len) std::construct_at(&ptr[len]);
   }
 
   explicit Vector(std::initializer_list<T> lst, MemoryAllocator& alloc = heap_alloc) noexcept
-      : m_alloc{&alloc},
-        len{lst.size()},
-        cap{lst.size()},
-        ptr{static_cast<T*>(m_alloc->allocate(sizeof(T) * lst.size(), alignof(T)))} {
-    if (sizeof(T) * lst.size() > m_alloc->getChunkSize())
-      panic("Initial Vec capacity does not fit in a pool chunk");
-
-    std::copy(lst.begin(), lst.end(), ptr);
-  }
+      : Vector(lst, lst.size(), alloc) {}
 
   explicit Vector(std::initializer_list<T> lst, size_t cap,
                   MemoryAllocator& alloc = heap_alloc) noexcept
       : m_alloc{&alloc},
-        len{lst.size()},
+        len{0},
         cap{std::max(cap, lst.size())},
-        ptr{static_cast<T*>(m_alloc->allocate(sizeof(T) * std::max(cap, lst.size()), alignof(T)))} {
-    if (sizeof(T) * std::max(cap, lst.size()) > m_alloc->getChunkSize())
-      panic("Initial Vec capacity does not fit in a pool chunk");
-
-    std::copy(lst.begin(), lst.end(), ptr);
+        ptr{m_allocate(std::max(cap, lst.size()))} {
+    for (const T& v : lst) std::construct_at(&ptr[len++], v);
   }
 
   ~Vector() noexcept {
-    if (m_alloc->canAlwaysFree()) m_alloc->free(ptr);
+    m_destroyRange(0, len);
+    m_release(ptr);
   }
 
   Vector(const Vector& vec) noexcept
       : m_alloc{vec.m_alloc},
-        len{vec.len},
+        len{0},
         cap{vec.cap},
-        ptr{static_cast<T*>(m_alloc->allocate(sizeof(T) * vec.cap, alignof(T)))} {
-    std::copy(vec.ptr, vec.ptr + vec.len, ptr);
+        ptr{m_allocate(vec.cap)} {
+    for (; len < vec.len; ++len) std::construct_at(&ptr[len], vec.ptr[len]);
   }
 
+  // Moved-from vector keeps its allocator and is empty but usable.
   Vector(Vector&& vec) noexcept
       : m_alloc{vec.m_alloc},
-        len{vec.len},
-        cap{vec.cap},
-        ptr{std::move(vec.ptr)} {
-    vec.ptr = nullptr;
-    vec.len = 0;
-    vec.cap = 0;
-  }
+        len{std::exchange(vec.len, 0)},
+        cap{std::exchange(vec.cap, 0)},
+        ptr{std::exchange(vec.ptr, nullptr)} {}
 
   Vector& operator=(const Vector& other) noexcept {
     if (this == &other) return *this;
-
-    if (m_alloc->canAlwaysFree()) m_alloc->free(ptr);
-
-    m_alloc = other.m_alloc;
-
-    ptr = static_cast<T*>(m_alloc->allocate(sizeof(T) * other.cap, alignof(T)));
-    if (!ptr) panic("Vec copy assignment: allocation failed");
-
-    len = other.len;
-    cap = other.cap;
-
-    std::copy(other.ptr, other.ptr + other.len, ptr);
-
-    return *this;
+    Vector copy(other);
+    return *this = std::move(copy);
   }
 
   Vector& operator=(Vector&& other) noexcept {
     if (this == &other) return *this;
 
-    if (m_alloc->canAlwaysFree()) m_alloc->free(ptr);
+    m_destroyRange(0, len);
+    m_release(ptr);
 
     m_alloc = other.m_alloc;
-    ptr = other.ptr;
-    len = other.len;
-    cap = other.cap;
-
-    other.ptr = nullptr;
-    other.len = 0;
-    other.cap = 0;
+    ptr = std::exchange(other.ptr, nullptr);
+    len = std::exchange(other.len, 0);
+    cap = std::exchange(other.cap, 0);
 
     return *this;
   }
 
   bool operator==(const Vector& other) const {
+    if (len != other.len) return false;
     for (size_t i = 0; i < len; ++i) {
       if (!(ptr[i] == other.ptr[i])) return false;
     }
@@ -228,6 +192,7 @@ public:
   }
 
   void clear() noexcept {
+    m_destroyRange(0, len);
     len = 0;
   }
 
@@ -252,7 +217,7 @@ public:
     std::sort(begin(), end(), fn);
   }
 
-  std::optional<int> linearSearch(T x) const noexcept {
+  std::optional<size_t> linearSearch(const T& x) const noexcept {
     for (size_t i = 0; i < len; i++) {
       if (ptr[i] == x) return i;
     }
@@ -260,44 +225,29 @@ public:
     return std::nullopt;
   }
 
-  std::optional<int> binarySearch(T x) const noexcept {
-    int high = len - 1;
-    int low = 0;
-
-    while (low <= high) {
-      int mid = low + ((high - low) / 2);
-      if (ptr[mid] == x)
-        return mid;
-      else if (ptr[mid] > x)
-        high = mid - 1;
-      else
-        low = mid + 1;
-    }
-
-    return std::nullopt;
+  std::optional<size_t> binarySearch(const T& x) const noexcept {
+    return binarySearch(x, [](const T& a, const T& b) { return a < b; });
   }
 
+  // Half-open [low, high) so no signed/unsigned underflow tricks are needed.
   template <typename Compare>
-  std::optional<int> binarySearch(const T& x, Compare cmp) const noexcept {
-    int low = 0;
-    int high = static_cast<int>(len) - 1;
-
-    while (low <= high) {
-      int mid = low + ((high - low) / 2);
+  std::optional<size_t> binarySearch(const T& x, Compare cmp) const noexcept {
+    size_t low = 0, high = len;
+    while (low < high) {
+      size_t mid = low + (high - low) / 2;
       if (cmp(ptr[mid], x)) {
         low = mid + 1;
       } else if (cmp(x, ptr[mid])) {
-        high = mid - 1;
+        high = mid;
       } else {
         return mid;
       }
     }
-
     return std::nullopt;
   }
 
-  int countValues(T x) const noexcept {
-    int ttl = 0;
+  size_t countValues(const T& x) const noexcept {
+    size_t ttl = 0;
     for (size_t i = 0; i < len; i++) {
       if (ptr[i] == x) ttl++;
     }
@@ -305,18 +255,30 @@ public:
     return ttl;
   }
 
-  void extend(size_t new_size, T val = T()) noexcept {
+  // Grow to new_size, filling new slots with copies of val (does not shrink).
+  void extend(size_t new_size, const T& val = T()) noexcept {
     if (new_size > cap) m_resizeCapacity(new_size);
-    for (size_t i = len; i < new_size; ++i) ptr[i] = val;
-    len = new_size;
+    for (; len < new_size; ++len) std::construct_at(&ptr[len], val);
+  }
+
+  // Grow or shrink to exactly new_size.
+  void resize(size_t new_size, const T& val = T()) noexcept {
+    if (new_size < len) {
+      m_destroyRange(new_size, len);
+      len = new_size;
+    } else {
+      extend(new_size, val);
+    }
   }
 
   void reserve(size_t new_cap) noexcept {
     if (new_cap > cap) m_resizeCapacity(new_cap);
   }
 
+  // Reduce capacity to new_size (never below len).
   void shrink(size_t new_size) noexcept {
-    if (len < cap && len > 0) m_resizeCapacity(new_size);
+    new_size = std::max(new_size, len);
+    if (new_size < cap) m_resizeCapacity(new_size);
   }
 
   void shrinkToFit() noexcept {
@@ -326,62 +288,85 @@ public:
   template <typename S>
     requires std::is_same_v<std::remove_cvref_t<S>, T>
   void pushBack(S&& val) noexcept {
-    if (len == cap) m_resizeCapacity(cap * 2);
-    ptr[len++] = std::forward<S>(val);
+    if (len == cap) {
+      // val may alias an element of this vector: copy it out before reallocating
+      T tmp(std::forward<S>(val));
+      m_grow();
+      std::construct_at(&ptr[len++], std::move(tmp));
+      return;
+    }
+    std::construct_at(&ptr[len++], std::forward<S>(val));
   }
 
+  // Constructs in place from any constructor arguments (was limited to a single T).
   template <typename... Args>
-    requires(sizeof...(Args) == 1 && std::is_same_v<T, std::remove_cvref_t<Args>...>)
-  void emplaceBack(Args&&... args) noexcept {
-    if (len == cap) m_resizeCapacity(cap * 2);
-    new (&ptr[len++]) T(std::forward<Args>(args)...);
+    requires std::constructible_from<T, Args&&...>
+  T& emplaceBack(Args&&... args) noexcept {
+    if (len == cap) m_grow();
+    return *std::construct_at(&ptr[len++], std::forward<Args>(args)...);
   }
 
   template <typename S>
     requires std::is_same_v<std::remove_cvref_t<S>, T>
   void insert(S&& val, size_t ind) noexcept {
     if (ind > len) ind = len;
+    T tmp(std::forward<S>(val));
+    if (len == cap) m_grow();
 
-    if (len == cap) m_resizeCapacity(cap * 2);
-
-    for (size_t i = len++; i > ind; --i) ptr[i] = std::move(ptr[i - 1]);
-
-    ptr[ind] = std::forward<S>(val);
+    if (ind == len) {
+      std::construct_at(&ptr[len++], std::move(tmp));
+      return;
+    }
+    std::construct_at(&ptr[len], std::move(ptr[len - 1]));
+    for (size_t i = len - 1; i > ind; --i) ptr[i] = std::move(ptr[i - 1]);
+    ptr[ind] = std::move(tmp);
+    ++len;
   }
 
   void pop() noexcept {
-    if (len > 0) --len;
+    if (len > 0) std::destroy_at(&ptr[--len]);
   }
 
   std::optional<T> popBack() noexcept {
-    if (len <= 0) return std::nullopt;
-    return std::move(ptr[--len]);
+    if (len == 0) return std::nullopt;
+    T v = std::move(ptr[--len]);
+    std::destroy_at(&ptr[len]);
+    return v;
   }
 
   T popBackUnsafe() noexcept {
-    return std::move(ptr[--len]);
+    T v = std::move(ptr[--len]);
+    std::destroy_at(&ptr[len]);
+    return v;
   }
 
   void orderedRemove(size_t ind) noexcept {
     if (ind >= len) return;
     for (size_t i = ind; i + 1 < len; ++i) ptr[i] = std::move(ptr[i + 1]);
-    --len;
+    std::destroy_at(&ptr[--len]);
   }
 
   void unorderedRemove(size_t ind) noexcept {
     if (ind >= len) return;
-    ptr[ind] = std::move(ptr[--len]);
+    if (ind != len - 1) ptr[ind] = std::move(ptr[len - 1]);
+    std::destroy_at(&ptr[--len]);
   }
 
-  void deleteVal(T val) noexcept {
-    if (len == 0) return;
-    for (int i = len - 1; i >= 0; --i)
-      if (ptr[i] == val) orderedRemove(i);
+  // Removes every element equal to val, keeping order. O(n).
+  void deleteVal(const T& val) noexcept {
+    size_t w = 0;
+    for (size_t r = 0; r < len; ++r) {
+      if (!(ptr[r] == val)) {
+        if (w != r) ptr[w] = std::move(ptr[r]);
+        ++w;
+      }
+    }
+    m_destroyRange(w, len);
+    len = w;
   }
 
-  void deleteValUnordered(T val) noexcept {
-    if (len == 0) return;
-    for (int i = len - 1; i >= 0; --i)
+  void deleteValUnordered(const T& val) noexcept {
+    for (size_t i = len; i-- > 0;)
       if (ptr[i] == val) unorderedRemove(i);
   }
 
@@ -472,33 +457,57 @@ public:
   template <typename Rtype, typename Fn>
   std::optional<Rtype> reduce(size_t start, size_t end, Fn fn) const noexcept {
     if (len == 0 || start >= end || end > len) return std::nullopt;
-    Rtype ttl = static_cast<Rtype>(ptr[0]);
+    Rtype ttl = static_cast<Rtype>(ptr[start]);
     for (size_t i = start + 1; i < end; ++i) fn(ttl, static_cast<Rtype>(ptr[i]));
     return ttl;
   }
 
 private:
-  void m_resizeCapacity(size_t new_cap) noexcept {
-    size_t old_bytes = cap * sizeof(T);
-    size_t new_bytes = new_cap * sizeof(T);
+  T* m_allocate(size_t n) noexcept {
+    if (n == 0) return nullptr;
+    if (n > SIZE_MAX / sizeof(T) || sizeof(T) * n > m_alloc->getChunkSize())
+      panic("Vector capacity does not fit in the allocator's chunk size");
+    T* p = static_cast<T*>(m_alloc->allocate(sizeof(T) * n, alignof(T)));
+    if (!p) panic("Vector: allocation failed");
+    return p;
+  }
 
-    if (m_alloc->canResize()) {
-      T* new_vec = static_cast<T*>(m_alloc->resize(ptr, old_bytes, new_bytes, alignof(T)));
-      if (!new_vec) panic("Allocator resize failed");
+  void m_release(T* p) noexcept {
+    if (p && m_alloc->canAlwaysFree()) m_alloc->free(p);
+  }
 
-      ptr = new_vec;
-      cap = new_cap;
-    } else {
-      T* new_vec = static_cast<T*>(m_alloc->allocate(sizeof(T) * new_cap, alignof(T)));
-      if (!new_vec) panic("Allocator resize failed");
-
-      for (size_t i = 0; i < len; ++i) new (&new_vec[i]) T(std::move(ptr[i]));
-
-      for (size_t i = 0; i < len; ++i) ptr[i].~T();
-
-      m_alloc->free(ptr);
-      ptr = new_vec;
-      cap = new_cap;
+  void m_destroyRange(size_t from, size_t to) noexcept {
+    if constexpr (!std::is_trivially_destructible_v<T>) {
+      for (size_t i = from; i < to; ++i) std::destroy_at(&ptr[i]);
     }
+  }
+
+  // cap*2 used to stay 0 forever for a moved-from / zero-capacity vector.
+  void m_grow() noexcept {
+    m_resizeCapacity(cap < 4 ? 8 : cap * 2);
+  }
+
+  void m_resizeCapacity(size_t new_cap) noexcept {
+    if (new_cap < len) panic("Vector resize below length");
+    if (new_cap == cap) return;
+
+    // allocator->resize may memcpy the bytes (realloc), which is only valid
+    // for trivially copyable types; everything else is moved element-wise.
+    if (m_alloc->canResize() && std::is_trivially_copyable_v<T> && ptr) {
+      if (new_cap > SIZE_MAX / sizeof(T) || sizeof(T) * new_cap > m_alloc->getChunkSize())
+        panic("Vector capacity does not fit in the allocator's chunk size");
+      T* new_vec = static_cast<T*>(m_alloc->resize(ptr, cap * sizeof(T), new_cap * sizeof(T), alignof(T)));
+      if (!new_vec && new_cap != 0) panic("Allocator resize failed");
+      ptr = new_vec;
+      cap = new_cap;
+      return;
+    }
+
+    T* new_vec = m_allocate(new_cap);
+    for (size_t i = 0; i < len; ++i) std::construct_at(&new_vec[i], std::move(ptr[i]));
+    m_destroyRange(0, len);
+    m_release(ptr);  // was an unconditional free (panics on Arena/Stack)
+    ptr = new_vec;
+    cap = new_cap;
   }
 };

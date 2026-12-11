@@ -1,261 +1,287 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
+#include <cstdio>
+#include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
-#include "vector.hpp"
+#include "../memory/heap_allocator.hpp"
 
+// Growable ring-buffer deque.
 template <typename T>
 class Deque {
 public:
   MemoryAllocator* alloc;
-  Vector<T> buf;
-  size_t head = 0;
-  size_t tail = 0;
-  size_t count = 0;
+
+private:
+  T* m_ptr = nullptr;
+  size_t m_cap = 0;  // 0 or a power of two
+  size_t m_head = 0;
+  size_t m_count = 0;
 
 public:
+  // No allocation until the first push.
   explicit Deque(MemoryAllocator& alloc = heap_alloc) noexcept
-      : alloc{&alloc},
-        buf{8, 8, alloc} {}
+      : alloc{&alloc} {}
 
   explicit Deque(size_t initial_cap, MemoryAllocator& alloc = heap_alloc) noexcept
-      : alloc{&alloc},
-        buf{initial_cap == 0 ? 8 : initial_cap, initial_cap == 0 ? 8 : initial_cap, alloc} {}
+      : alloc{&alloc} {
+    reserve(initial_cap);
+  }
 
   Deque(const Deque& other) noexcept
-      : alloc{other.alloc},
-        buf{other.buf.cap, other.buf.cap, *other.alloc},
-        head{0},
-        tail{other.count % other.buf.cap},
-        count{other.count} {
-    for (size_t i = 0; i < count; ++i) {
-      buf[i] = other.buf[(other.head + i) % other.buf.cap];
-    }
+      : alloc{other.alloc} {
+    reserve(other.m_count);
+    for (size_t i = 0; i < other.m_count; ++i) std::construct_at(m_ptr + i, other[i]);
+    m_count = other.m_count;
   }
 
   Deque(Deque&& other) noexcept
       : alloc{other.alloc},
-        buf{std::move(other.buf)},
-        head{other.head},
-        tail{other.tail},
-        count{other.count} {
-    other.head = 0;
-    other.tail = 0;
-    other.count = 0;
-  }
+        m_ptr{std::exchange(other.m_ptr, nullptr)},
+        m_cap{std::exchange(other.m_cap, 0)},
+        m_head{std::exchange(other.m_head, 0)},
+        m_count{std::exchange(other.m_count, 0)} {}
 
   Deque& operator=(const Deque& other) noexcept {
     if (this == &other) return *this;
-
-    alloc = other.alloc;
-    buf = Vector<T>(other.buf.cap, other.buf.cap, *alloc);
-    for (size_t i = 0; i < other.count; ++i) {
-      buf[i] = other.buf[(other.head + i) % other.buf.cap];
-    }
-    head = 0;
-    tail = other.count % buf.cap;
-    count = other.count;
-
-    return *this;
+    Deque copy(other);
+    return *this = std::move(copy);
   }
 
   Deque& operator=(Deque&& other) noexcept {
     if (this == &other) return *this;
-
+    clear();
+    m_release();
     alloc = other.alloc;
-    buf = std::move(other.buf);
-    head = other.head;
-    tail = other.tail;
-    count = other.count;
-
-    other.head = 0;
-    other.tail = 0;
-    other.count = 0;
-
+    m_ptr = std::exchange(other.m_ptr, nullptr);
+    m_cap = std::exchange(other.m_cap, 0);
+    m_head = std::exchange(other.m_head, 0);
+    m_count = std::exchange(other.m_count, 0);
     return *this;
   }
 
-  ~Deque() noexcept = default;
+  ~Deque() noexcept {
+    clear();
+    m_release();
+  }
 
-  bool operator==(const Deque<T>& other) const noexcept {
-    if (count != other.count) return false;
-    for (size_t i = 0; i < count; ++i) {
-      if (!(buf[(head + i) % buf.cap] == other.buf[(other.head + i) % other.buf.cap])) {
-        return false;
-      }
-    }
+  bool operator==(const Deque& other) const noexcept {
+    if (m_count != other.m_count) return false;
+    for (size_t i = 0; i < m_count; ++i)
+      if (!((*this)[i] == other[i])) return false;
     return true;
   }
 
+  // Index 0 is the front.
   T& operator[](size_t index) noexcept {
-    return buf[(head + index) % buf.cap];
+    return m_ptr[m_slot(index)];
+  }
+  const T& operator[](size_t index) const noexcept {
+    return m_ptr[m_slot(index)];
   }
 
-  const T& operator[](size_t index) const noexcept {
-    return buf[(head + index) % buf.cap];
+  std::optional<T&> at(size_t index) noexcept {
+    if (index >= m_count) return std::nullopt;
+    return (*this)[index];
+  }
+  std::optional<const T&> at(size_t index) const noexcept {
+    if (index >= m_count) return std::nullopt;
+    return (*this)[index];
   }
 
   constexpr size_t size() const noexcept {
-    return count;
+    return m_count;
   }
   constexpr size_t cap() const noexcept {
-    return buf.cap;
+    return m_cap;
   }
   constexpr bool empty() const noexcept {
-    return count == 0;
+    return m_count == 0;
   }
 
+  // Destroys the elements (the old clear() left them alive in the buffer).
   void clear() noexcept {
-    head = 0;
-    tail = 0;
-    count = 0;
+    if constexpr (!std::is_trivially_destructible_v<T>) {
+      for (size_t i = 0; i < m_count; ++i) std::destroy_at(&(*this)[i]);
+    }
+    m_head = 0;
+    m_count = 0;
+  }
+
+  void reserve(size_t n) noexcept {
+    if (n > m_cap) m_regrow(n);
   }
 
   template <typename PrintFn>
   void print(PrintFn printFn) const noexcept {
     std::printf("[");
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < m_count; ++i) {
       if (i > 0) std::printf(", ");
-      printFn(buf[(head + i) % buf.cap]);
+      printFn((*this)[i]);
     }
     std::printf("]\n");
   }
 
   void printInfo() const noexcept {
-    std::printf("length: %zu, capacity: %zu, head: %zu, tail: %zu\n", count, buf.cap, head, tail);
+    std::printf("length: %zu, capacity: %zu, head: %zu\n", m_count, m_cap, m_head);
   }
 
   template <typename S>
     requires std::is_same_v<std::remove_cvref_t<S>, T>
   bool pushBack(S&& val) noexcept {
-    if (count == buf.cap) m_grow();
-    buf[tail] = std::forward<S>(val);
-    tail = (tail + 1) % buf.cap;
-    ++count;
+    emplaceBack(std::forward<S>(val));
     return true;
   }
 
   template <typename... Args>
     requires std::constructible_from<T, Args...>
-  bool emplaceBack(Args&&... args) noexcept {
-    if (count == buf.cap) m_grow();
-    buf[tail] = T(std::forward<Args>(args)...);
-    tail = (tail + 1) % buf.cap;
-    ++count;
-    return true;
-  }
-
-  std::optional<T> popBack() noexcept {
-    if (count == 0) return std::nullopt;
-    tail = (tail + buf.cap - 1) % buf.cap;
-    T val = std::move(buf[tail]);
-    --count;
-    return val;
-  }
-
-  T popBackUnsafe() noexcept {
-    tail = (tail + buf.cap - 1) % buf.cap;
-    T val = std::move(buf[tail]);
-    --count;
-    return val;
+  T& emplaceBack(Args&&... args) noexcept {
+    if (m_count == m_cap) {
+      T tmp(std::forward<Args>(args)...);  // args may alias an element
+      m_regrow(m_cap + 1);
+      return *std::construct_at(&m_ptr[m_slot(m_count++)], std::move(tmp));
+    }
+    return *std::construct_at(&m_ptr[m_slot(m_count++)], std::forward<Args>(args)...);
   }
 
   template <typename S>
     requires std::is_same_v<std::remove_cvref_t<S>, T>
   bool pushFront(S&& val) noexcept {
-    if (count == buf.cap) m_grow();
-    head = (head + buf.cap - 1) % buf.cap;
-    buf[head] = std::forward<S>(val);
-    ++count;
+    emplaceFront(std::forward<S>(val));
     return true;
   }
 
   template <typename... Args>
     requires std::constructible_from<T, Args...>
-  bool emplaceFront(Args&&... args) noexcept {
-    if (count == buf.cap) m_grow();
-    head = (head + buf.cap - 1) % buf.cap;
-    buf[head] = T(std::forward<Args>(args)...);
-    ++count;
-    return true;
+  T& emplaceFront(Args&&... args) noexcept {
+    if (m_count == m_cap) {
+      T tmp(std::forward<Args>(args)...);
+      m_regrow(m_cap + 1);
+      m_head = (m_head - 1) & (m_cap - 1);
+      ++m_count;
+      return *std::construct_at(&m_ptr[m_head], std::move(tmp));
+    }
+    m_head = (m_head - 1) & (m_cap - 1);
+    ++m_count;
+    return *std::construct_at(&m_ptr[m_head], std::forward<Args>(args)...);
+  }
+
+  std::optional<T> popBack() noexcept {
+    if (m_count == 0) return std::nullopt;
+    return popBackUnsafe();
+  }
+
+  // Precondition: !empty()
+  T popBackUnsafe() noexcept {
+    T* slot = &(*this)[m_count - 1];
+    T val = std::move(*slot);
+    std::destroy_at(slot);
+    --m_count;
+    return val;
   }
 
   std::optional<T> popFront() noexcept {
-    if (count == 0) return std::nullopt;
-    T val = std::move(buf[head]);
-    head = (head + 1) % buf.cap;
-    --count;
-    return val;
+    if (m_count == 0) return std::nullopt;
+    return popFrontUnsafe();
   }
 
+  // Precondition: !empty()
   T popFrontUnsafe() noexcept {
-    T val = std::move(buf[head]);
-    head = (head + 1) % buf.cap;
-    --count;
+    T* slot = &m_ptr[m_head];
+    T val = std::move(*slot);
+    std::destroy_at(slot);
+    m_head = (m_head + 1) & (m_cap - 1);
+    --m_count;
     return val;
   }
 
+  // Drop the front element without returning it.
+  void dropFront() noexcept {
+    if (m_count == 0) return;
+    std::destroy_at(&m_ptr[m_head]);
+    m_head = (m_head + 1) & (m_cap - 1);
+    --m_count;
+  }
+
+  void dropBack() noexcept {
+    if (m_count == 0) return;
+    std::destroy_at(&(*this)[--m_count]);
+  }
+
+  // Preconditions: !empty()
   T& front() noexcept {
-    return buf[head];
+    return m_ptr[m_head];
   }
   const T& front() const noexcept {
-    return buf[head];
+    return m_ptr[m_head];
   }
-
   T& back() noexcept {
-    return buf[(tail + buf.cap - 1) % buf.cap];
+    return (*this)[m_count - 1];
   }
   const T& back() const noexcept {
-    return buf[(tail + buf.cap - 1) % buf.cap];
+    return (*this)[m_count - 1];
+  }
+
+  // Range-for support (front to back).
+  template <bool IsConst>
+  struct Iter {
+    using DequePtr = std::conditional_t<IsConst, const Deque*, Deque*>;
+    DequePtr dq;
+    size_t i;
+    decltype(auto) operator*() const noexcept {
+      return (*dq)[i];
+    }
+    Iter& operator++() noexcept {
+      ++i;
+      return *this;
+    }
+    bool operator==(const Iter&) const noexcept = default;
+  };
+  Iter<false> begin() noexcept {
+    return {this, 0};
+  }
+  Iter<false> end() noexcept {
+    return {this, m_count};
+  }
+  Iter<true> begin() const noexcept {
+    return {this, 0};
+  }
+  Iter<true> end() const noexcept {
+    return {this, m_count};
   }
 
 private:
-  void m_grow() noexcept {
-    size_t old_cap = buf.cap;
-    size_t new_cap = old_cap == 0 ? 8 : old_cap * 2;
-    size_t old_bytes = old_cap * sizeof(T);
-    size_t new_bytes = new_cap * sizeof(T);
+  size_t m_slot(size_t index) const noexcept {
+    return (m_head + index) & (m_cap - 1);
+  }
 
-    if (new_bytes > alloc->getChunkSize()) {
-      panic("Deque capacity does not fit in a pool chunk");
+  void m_release() noexcept {
+    if (m_ptr && alloc->canAlwaysFree()) alloc->free(m_ptr);
+    m_ptr = nullptr;
+    m_cap = 0;
+  }
+
+  // Reallocate to a power of two >= max(min_cap, 8), unwrapping to head = 0.
+  void m_regrow(size_t min_cap) noexcept {
+    size_t new_cap = std::bit_ceil(min_cap < 8 ? size_t{8} : min_cap);
+    if (new_cap < m_cap * 2) new_cap = m_cap * 2;
+    if (new_cap > SIZE_MAX / sizeof(T) || new_cap * sizeof(T) > alloc->getChunkSize())
+      panic("Deque capacity does not fit in the allocator's chunk size");
+
+    T* np = static_cast<T*>(alloc->allocate(new_cap * sizeof(T), alignof(T)));
+    if (!np) panic("Deque: allocation failed");
+
+    for (size_t i = 0; i < m_count; ++i) {
+      T* old = &m_ptr[m_slot(i)];
+      std::construct_at(np + i, std::move(*old));
+      std::destroy_at(old);
     }
-
-    if (head == 0 && alloc->canResize()) {
-      T* new_ptr = static_cast<T*>(alloc->resize(buf.ptr, old_bytes, new_bytes, alignof(T)));
-      if (!new_ptr) panic("Allocator resize failed");
-
-      for (size_t i = old_cap; i < new_cap; ++i) {
-        new (&new_ptr[i]) T();
-      }
-
-      buf.ptr = new_ptr;
-      buf.cap = new_cap;
-      buf.len = new_cap;
-      tail = count;
-    } else {
-      T* new_ptr = static_cast<T*>(alloc->allocate(new_bytes, alignof(T)));
-      if (!new_ptr) panic("Allocator resize failed");
-
-      for (size_t i = 0; i < count; ++i) {
-        new (&new_ptr[i]) T(std::move(buf.ptr[(head + i) % old_cap]));
-      }
-
-      for (size_t i = count; i < new_cap; ++i) {
-        new (&new_ptr[i]) T();
-      }
-
-      for (size_t i = 0; i < old_cap; ++i) {
-        buf.ptr[i].~T();
-      }
-
-      if (alloc->canAlwaysFree()) alloc->free(buf.ptr);
-
-      buf.ptr = new_ptr;
-      buf.cap = new_cap;
-      buf.len = new_cap;
-      head = 0;
-      tail = count;
-    }
+    m_release();
+    m_ptr = np;
+    m_cap = new_cap;
+    m_head = 0;
   }
 };
