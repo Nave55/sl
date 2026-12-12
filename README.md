@@ -4,7 +4,7 @@
 
 #### Aim is to provide a std library which improves compile times and allows for use of custom allocators on anything that allocates
 #### The following libraries were translated from Odin's std library - Xar, free list, static handle map, dynamic handle map, tlsf
-#### The inspiration for the custom also comes form the series by GingerBill - https://www.gingerbill.org/series/memory-allocation-strategies/
+#### The inspiration for the custom aallocators also comes form the series by GingerBill - https://www.gingerbill.org/series/memory-allocation-strategies/
 
 
 **Currently Contains:**
