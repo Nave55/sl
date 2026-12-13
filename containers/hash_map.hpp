@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <bit>
 #include <cstdio>
-#include <optional>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include "pair.hpp"
 #include "vector.hpp"

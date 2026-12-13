@@ -496,7 +496,8 @@ private:
     if (m_alloc->canResize() && std::is_trivially_copyable_v<T> && ptr) {
       if (new_cap > SIZE_MAX / sizeof(T) || sizeof(T) * new_cap > m_alloc->getChunkSize())
         panic("Vector capacity does not fit in the allocator's chunk size");
-      T* new_vec = static_cast<T*>(m_alloc->resize(ptr, cap * sizeof(T), new_cap * sizeof(T), alignof(T)));
+      T* new_vec =
+          static_cast<T*>(m_alloc->resize(ptr, cap * sizeof(T), new_cap * sizeof(T), alignof(T)));
       if (!new_vec && new_cap != 0) panic("Allocator resize failed");
       ptr = new_vec;
       cap = new_cap;
