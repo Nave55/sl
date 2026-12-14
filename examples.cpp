@@ -24,11 +24,15 @@
 #include "containers/vec.hpp"
 #include "containers/vector.hpp"
 #include "containers/xar.hpp"
-#include "memory/allocators.hpp"  // or just the allocator headers you use
+#include "memory/arena_allocator.hpp"
+#include "memory/buddy_allocator.hpp"
+#include "memory/free_list_allocator.hpp"
 #include "memory/memory_tracker.hpp"
+#include "memory/pool_allocator.hpp"
 #include "memory/smart_pointers.hpp"
-#include "tools/cstring_tools.hpp"
-#include "tools/input.hpp"
+#include "memory/stack_allocator.hpp"
+#include "memory/tlsf_allocator.hpp"
+#include "memory/tracking_allocator.hpp"
 #include "tools/print.hpp"
 
 HeapAllocator heap_alloc;  // the one definition of the global default allocator
@@ -386,6 +390,13 @@ void queueExamples(MemoryAllocator& tracking_alloc, MemoryAllocator& pool_alloc)
   q.pop();
   std::printf("%d\n", q.peek());  // 30
   std::printf("%d\n", q.back());  // 40
+
+  FixedQueue<int, 20> fq;
+  fq.pushBack(20);
+  fq.pushBack(30);
+  fq.pushBack(40);
+  fq.pop();
+  printValN("fq peek: ", fq.peek());
 
   // --- B. Deque (push/pop at both ends, range-for) ---
   Deque<String> dq(tracking_alloc);
