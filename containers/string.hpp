@@ -422,7 +422,8 @@ private:
       panic("String capacity does not fit in the allocator's chunk size");
 
     if (m_alloc->canResize()) {
-      char* new_str = static_cast<char*>(m_alloc->resize(ptr, ptr ? old_bytes : 0, new_bytes, alignof(char)));
+      char* new_str =
+          static_cast<char*>(m_alloc->resize(ptr, ptr ? old_bytes : 0, new_bytes, alignof(char)));
       if (!new_str) panic("Allocator resize failed");
 
       ptr = new_str;
@@ -432,8 +433,10 @@ private:
           static_cast<char*>(m_alloc->allocate(sizeof(char) * (new_cap + 1), alignof(char)));
       if (!new_str) panic("Allocator resize failed");
 
-      if (ptr) std::memcpy(new_str, ptr, len + 1);  // include '\0'
-      else new_str[0] = '\0';
+      if (ptr)
+        std::memcpy(new_str, ptr, len + 1);  // include '\0'
+      else
+        new_str[0] = '\0';
 
       if (ptr && m_alloc->canAlwaysFree()) m_alloc->free(ptr);
       ptr = new_str;

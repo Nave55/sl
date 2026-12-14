@@ -58,7 +58,8 @@ public:
 
   // Uses the largest power-of-two prefix of `buf`.
   BuddyAllocator(void* buf, size_t len, size_t min_block = 32) noexcept {
-    if (reinterpret_cast<uintptr_t>(buf) % 16 != 0) panic("BuddyAllocator: buffer must be 16-aligned");
+    if (reinterpret_cast<uintptr_t>(buf) % 16 != 0)
+      panic("BuddyAllocator: buffer must be 16-aligned");
     if (len < min_block) panic("BuddyAllocator: buffer too small");
     m_init(static_cast<unsigned char*>(buf), std::bit_floor(len), min_block);
   }
@@ -95,7 +96,8 @@ public:
     m_unlink(b);
     while (o > order) {  // split, freeing the upper halves
       --o;
-      auto* upper = reinterpret_cast<Block*>(reinterpret_cast<unsigned char*>(b) + (m_min_block << o));
+      auto* upper =
+          reinterpret_cast<Block*>(reinterpret_cast<unsigned char*>(b) + (m_min_block << o));
       m_push(upper, o);
     }
     b->order = order;
@@ -146,7 +148,8 @@ public:
 
     // Fits already (and not wasting more than half the block): keep it.
     const bool aligned_ok = reinterpret_cast<uintptr_t>(ptr) % alignment == 0;
-    if (aligned_ok && new_size <= capacity && (b->order == 0 || new_size + offset > (m_min_block << (b->order - 1)))) {
+    if (aligned_ok && new_size <= capacity &&
+        (b->order == 0 || new_size + offset > (m_min_block << (b->order - 1)))) {
       if (zero_memory && new_size > old_size)
         std::memset(static_cast<unsigned char*>(ptr) + old_size, 0, new_size - old_size);
       return ptr;
@@ -219,7 +222,8 @@ public:
 
 private:
   void m_init(unsigned char* buf, size_t total, size_t min_block) noexcept {
-    if (!isPowerOfTwo(min_block) || min_block < 32) panic("BuddyAllocator: min_block must be a power of two >= 32");
+    if (!isPowerOfTwo(min_block) || min_block < 32)
+      panic("BuddyAllocator: min_block must be a power of two >= 32");
     m_total = total;
     m_min_block = min_block;
     m_max_order = static_cast<uint32_t>(std::countr_zero(total / min_block));
@@ -227,7 +231,8 @@ private:
     if (buf) {
       m_base = buf;
     } else {
-      m_base = static_cast<unsigned char*>(::operator new(total, std::align_val_t{BASE_ALIGN}, std::nothrow));
+      m_base = static_cast<unsigned char*>(
+          ::operator new(total, std::align_val_t{BASE_ALIGN}, std::nothrow));
       if (!m_base) panic("BuddyAllocator: out of memory");
     }
     freeAll();
@@ -252,10 +257,12 @@ private:
 
   Block* m_blockFromUser(void* ptr) const noexcept {
     auto* p = static_cast<unsigned char*>(ptr);
-    if (p < m_base + HEADER || p >= m_base + m_total) panic("BuddyAllocator: pointer not from this allocator");
+    if (p < m_base + HEADER || p >= m_base + m_total)
+      panic("BuddyAllocator: pointer not from this allocator");
     size_t offset;
     std::memcpy(&offset, p - sizeof(size_t), sizeof(offset));
-    if (offset < HEADER || offset > static_cast<size_t>(p - m_base)) panic("BuddyAllocator: corrupt header");
+    if (offset < HEADER || offset > static_cast<size_t>(p - m_base))
+      panic("BuddyAllocator: corrupt header");
     return reinterpret_cast<Block*>(p - offset);
   }
 
@@ -274,8 +281,10 @@ private:
   }
 
   void m_unlink(Block* b) noexcept {
-    if (b->prev) b->prev->next = b->next;
-    else m_free[b->order] = b->next;
+    if (b->prev)
+      b->prev->next = b->next;
+    else
+      m_free[b->order] = b->next;
     if (b->next) b->next->prev = b->prev;
     b->is_free = 0;
   }

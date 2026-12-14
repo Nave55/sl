@@ -4,10 +4,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <initializer_list>
-#include <type_traits>
-#include <utility>
 #include <optional>
 #include <span>
+#include <type_traits>
+#include <utility>
 #include "../tools/concepts.hpp"
 
 template <typename T, size_t N>

@@ -104,7 +104,8 @@ private:
   static constexpr size_t BLOCK_SIZE_MIN = sizeof(BlockHeader) - sizeof(BlockHeader*);
   static constexpr size_t BLOCK_SIZE_MAX = size_t{1} << FL_INDEX_MAX;
   static constexpr size_t GAP_MINIMUM = sizeof(BlockHeader);
-  static constexpr size_t POOL_RECORD_SIZE = alignForwardSize(sizeof(Pool), alignof(std::max_align_t));
+  static constexpr size_t POOL_RECORD_SIZE =
+      alignForwardSize(sizeof(Pool), alignof(std::max_align_t));
 
   static_assert(offsetof(BlockHeader, prev_phys_block) == 0);
 
@@ -141,7 +142,8 @@ public:
 
   // Non-owning, non-growing: manage a caller-provided buffer (must be 8-aligned).
   TlsfAllocator(void* buf, size_t len) noexcept {
-    if (reinterpret_cast<uintptr_t>(buf) % ALIGN_SIZE != 0) panic("TlsfAllocator: unaligned buffer");
+    if (reinterpret_cast<uintptr_t>(buf) % ALIGN_SIZE != 0)
+      panic("TlsfAllocator: unaligned buffer");
     if (!m_checkPoolSize(len)) panic("TlsfAllocator: buffer too small or too large");
     m_pool.data = static_cast<unsigned char*>(buf);
     m_pool.len = len;
@@ -480,7 +482,8 @@ private:
       sl = static_cast<int32_t>(size / (SMALL_BLOCK_SIZE / SL_INDEX_COUNT));
     } else {
       fl = m_flsSize(size);
-      sl = static_cast<int32_t>((size >> (fl - SL_INDEX_COUNT_LOG2)) ^ (size_t{1} << SL_INDEX_COUNT_LOG2));
+      sl = static_cast<int32_t>((size >> (fl - SL_INDEX_COUNT_LOG2)) ^
+                                (size_t{1} << SL_INDEX_COUNT_LOG2));
       fl -= static_cast<int32_t>(FL_INDEX_SHIFT - 1);
     }
     return {fl, sl};
@@ -701,7 +704,8 @@ private:
 
     void* ptr = m_blockToPtr(block);
     void* aligned = m_alignPtr(ptr, align);
-    size_t gap = static_cast<size_t>(static_cast<unsigned char*>(aligned) - static_cast<unsigned char*>(ptr));
+    size_t gap = static_cast<size_t>(static_cast<unsigned char*>(aligned) -
+                                     static_cast<unsigned char*>(ptr));
 
     // If gap is too small to hold a free block header, bump to the next aligned spot.
     if (gap != 0 && gap < GAP_MINIMUM) {
@@ -709,7 +713,8 @@ private:
       const size_t offset = gap_remain > align ? gap_remain : align;
       void* next_aligned = static_cast<unsigned char*>(aligned) + offset;
       aligned = m_alignPtr(next_aligned, align);
-      gap = static_cast<size_t>(static_cast<unsigned char*>(aligned) - static_cast<unsigned char*>(ptr));
+      gap = static_cast<size_t>(static_cast<unsigned char*>(aligned) -
+                                static_cast<unsigned char*>(ptr));
     }
 
     if (gap != 0) block = m_trimFreeLeading(block, gap);

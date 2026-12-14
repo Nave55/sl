@@ -45,8 +45,10 @@ public:
     }
 
     Iterator& operator--() noexcept {
-      if (curr) curr = static_cast<T*>(curr->prev);
-      else if (list) curr = list->tail;
+      if (curr)
+        curr = static_cast<T*>(curr->prev);
+      else if (list)
+        curr = list->tail;
       return *this;
     }
 
@@ -82,8 +84,10 @@ public:
     }
 
     ConstIterator& operator--() noexcept {
-      if (curr) curr = static_cast<const T*>(curr->prev);
-      else if (list) curr = list->tail;
+      if (curr)
+        curr = static_cast<const T*>(curr->prev);
+      else if (list)
+        curr = list->tail;
       return *this;
     }
 

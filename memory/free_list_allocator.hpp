@@ -54,7 +54,8 @@ public:
         m_owned{true},
         policy{p} {
     if (m_len < MIN_BLOCK) panic("FreeListAllocator: buffer too small");
-    m_buf = static_cast<unsigned char*>(::operator new(m_len, std::align_val_t{GRANULE}, std::nothrow));
+    m_buf =
+        static_cast<unsigned char*>(::operator new(m_len, std::align_val_t{GRANULE}, std::nothrow));
     if (!m_buf) panic("FreeListAllocator: out of memory");
     freeAll();
   }
@@ -109,8 +110,10 @@ public:
     } else {
       required = node->size;
     }
-    if (prev) prev->next = after;
-    else m_head = after;
+    if (prev)
+      prev->next = after;
+    else
+      m_head = after;
 
     unsigned char* user = reinterpret_cast<unsigned char*>(node) + padding;
     auto* hdr = reinterpret_cast<AllocHeader*>(user - sizeof(AllocHeader));
@@ -183,11 +186,14 @@ public:
           after = tail;
           new_block = want;
         }
-        if (prev) prev->next = after;
-        else m_head = after;
+        if (prev)
+          prev->next = after;
+        else
+          m_head = after;
         m_used += new_block - hdr->block_size;
         hdr->block_size = new_block;
-        if (zero_memory) std::memset(static_cast<unsigned char*>(ptr) + old_size, 0, new_size - old_size);
+        if (zero_memory)
+          std::memset(static_cast<unsigned char*>(ptr) + old_size, 0, new_size - old_size);
         return ptr;
       }
     }
@@ -308,13 +314,16 @@ private:
       prev = next;
       next = next->next;
     }
-    if (next && reinterpret_cast<unsigned char*>(next) == start) panic("FreeListAllocator: double free");
+    if (next && reinterpret_cast<unsigned char*>(next) == start)
+      panic("FreeListAllocator: double free");
     if (prev && reinterpret_cast<unsigned char*>(prev) + prev->size > start)
       panic("FreeListAllocator: double free / corrupt header");
 
     node->next = next;
-    if (prev) prev->next = node;
-    else m_head = node;
+    if (prev)
+      prev->next = node;
+    else
+      m_head = node;
 
     // coalesce with next
     if (next && start + node->size == reinterpret_cast<unsigned char*>(next)) {
